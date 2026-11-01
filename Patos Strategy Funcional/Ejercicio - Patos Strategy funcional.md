@@ -2,7 +2,7 @@
 
 El siguiente programa utiliza el patrón **Strategy** para separar los comportamientos de vuelo y graznido de las clases de patos. Cada comportamiento se representa mediante una interfaz y clases que la implementan.
 
-## Planteamiento
+### Planteamiento
 
 ```ts
 interface FlyBehavior {
@@ -103,21 +103,25 @@ class DecoyDuck extends Duck {
 }
 ```
 
-## Requisitos
+### Requisitos
 
 1. Convierte los comportamientos de vuelo y graznido en **tipos funcionales** e implementa sus estrategias como funciones, en lugar de clases.
 2. Agrega el comportamiento de alimentación. Debe recibir siempre una comida y puede recibir una cantidad opcional. Solo existen tres comidas: grano, pan y semilla.
-3. Implementa tres estrategias de alimentación: comer cualquier comida, comer solo grano y no comer. El pato Mallard es alérgico y solo puede comer grano; el pato de goma y el señuelo no pueden comer.
-4. Mantén la delegación de comportamientos desde `Duck` y permite cambiarlos dinámicamente, incluido el comportamiento de alimentación.
-5. Prueba las tres estrategias, tanto con cantidad como sin ella, y muestra al menos un cambio de comportamiento en tiempo de ejecución.
+3. Implementa tres estrategias de alimentación: comer cualquier comida, comer solo grano y no comer.
+4. Asigna a cada pato la estrategia que le corresponde: el Mallard es alérgico y solo come grano, el pato de goma no come y el señuelo come de todo.
+5. Mantén la delegación de comportamientos desde `Duck` y permite cambiarlos dinámicamente, incluido el comportamiento de alimentación.
+6. Prueba las tres estrategias, tanto con cantidad como sin ella, y muestra al menos un cambio de comportamiento en tiempo de ejecución.
 
-> [!NOTE]
-> Puedes agregar un pato concreto para demostrar la estrategia que acepta cualquier comida. La resolución es una propuesta, no la única solución posible.
+> [!NOTE] Tu solución no tiene que ser idéntica a la propuesta
+> En la resolución se muestra *una* forma de lograrlo. Lo importante es que cumplas los requisitos y puedas justificar cada decisión.
 
-## Preguntas de reflexión
+### Preguntas de reflexión
 
 1. ¿Qué ventaja aporta representar las estrategias como funciones en este ejemplo?
 2. Si `FlyBehavior` y `QuackBehavior` tienen la misma firma, ¿impide TypeScript asignar un comportamiento de graznido al vuelo? ¿Por qué?
+3. `performFly` invoca la estrategia con `this.flyBehavior()`. Si esa estrategia estuviera escrita con `function` y usara `this`, ¿qué recibiría?
 
-> [!TIP] Resolución
-> Consulta la [resolución propuesta](Resoluci%C3%B3n%20-%20Patos%20Strategy%20funcional.md) después de intentar el ejercicio.
+---
+
+> [!TIP] Solución
+> La resolución paso a paso está en [Resolución — Patos Strategy funcional](Resoluci%C3%B3n%20-%20Patos%20Strategy%20funcional.md).

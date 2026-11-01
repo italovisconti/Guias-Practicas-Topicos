@@ -1,12 +1,15 @@
 # Resolución — Patos: Strategy funcional
 
-*Propuesta para el [ejercicio de patos](Ejercicio%20-%20Patos%20Strategy%20funcional.md).*
+*Solución propuesta para el [Ejercicio — Patos Strategy funcional](Ejercicio%20-%20Patos%20Strategy%20funcional.md).*
 
-## Implementación
+## 1. Implementación
 
-Las estrategias son funciones que cumplen un tipo común. `Duck` conserva su papel de contexto: recibe los comportamientos y delega su ejecución.
+Las estrategias son funciones que cumplen un tipo común. `Duck` conserva su papel de contexto: recibe los comportamientos, los guarda y delega su ejecución.
 
 ```ts
+// ─────────────────────────────────────────────────────────
+// 1. Estrategias como funciones
+// ─────────────────────────────────────────────────────────
 type FlyBehavior = () => void;
 type QuackBehavior = () => void;
 
@@ -37,10 +40,14 @@ const eatOnlyGrain: EatBehavior = (food, quantity = 1) => {
   }
 };
 
+// No usa sus parámetros: TypeScript permite una firma con menos argumentos.
 const noEat: EatBehavior = () => {
   console.log("No puedo comer.");
 };
 
+// ─────────────────────────────────────────────────────────
+// 2. Contexto: delega en la estrategia que tenga guardada
+// ─────────────────────────────────────────────────────────
 abstract class Duck {
   constructor(
     protected flyBehavior: FlyBehavior,
@@ -79,6 +86,9 @@ abstract class Duck {
   }
 }
 
+// ─────────────────────────────────────────────────────────
+// 3. Patos concretos: cada uno elige sus estrategias
+// ─────────────────────────────────────────────────────────
 class MallardDuck extends Duck {
   constructor() {
     super(flyWithWings, quack, eatOnlyGrain);
@@ -101,7 +111,7 @@ class RubberDuck extends Duck {
 
 class DecoyDuck extends Duck {
   constructor() {
-    super(flyNoWay, muteQuack, noEat);
+    super(flyNoWay, muteQuack, eatAnything);
   }
 
   display(): void {
@@ -109,42 +119,86 @@ class DecoyDuck extends Duck {
   }
 }
 
-class OtherDuck extends Duck {
-  constructor() {
-    super(flyWithWings, quack, eatAnything);
-  }
-
-  display(): void {
-    console.log("Soy otro pato.");
-  }
-}
-
+// ─────────────────────────────────────────────────────────
+// 4. Uso
+// ─────────────────────────────────────────────────────────
 const mallard = new MallardDuck();
-mallard.performEat(Food.GRAIN, 3); // Come tres porciones de grano.
-mallard.performEat(Food.BREAD);    // Rechaza el pan por su alergia.
+mallard.display();
+mallard.performFly();
+mallard.performQuack();
+mallard.performEat(Food.GRAIN, 3); // Tiene cantidad: tres porciones.
+mallard.performEat(Food.BREAD);    // Sin cantidad: rechaza el pan por alergia.
 
 const rubber = new RubberDuck();
-rubber.performEat(Food.SEED);      // No puede comer.
-rubber.performEat(Food.GRAIN, 2); // Tampoco come con cantidad.
+rubber.performEat(Food.SEED);      // No come.
+rubber.performEat(Food.GRAIN, 2);  // Tampoco come, aunque le ofrezcan grano.
 
-const other = new OtherDuck();
-other.performEat(Food.BREAD);     // Una porción por defecto.
-other.performEat(Food.SEED, 2);   // Dos porciones.
-other.performEat(Food.GRAIN);     // También acepta grano.
-other.setFlyBehavior(flyNoWay);   // Cambia el vuelo en ejecución.
-other.performFly();               // No puedo volar.
+const decoy = new DecoyDuck();
+decoy.performEat(Food.BREAD);      // Come de todo: una porción por defecto.
+decoy.performEat(Food.SEED, 2);    // Come de todo: dos porciones.
+
+// ─────────────────────────────────────────────────────────
+// 5. Cambio de comportamiento en tiempo de ejecución
+// ─────────────────────────────────────────────────────────
+mallard.setEatBehavior(eatAnything);
+mallard.performEat(Food.BREAD, 2); // Ahora sí come pan.
+
+mallard.setFlyBehavior(flyNoWay);
+mallard.performFly();              // Dejó de volar.
 ```
 
-`quantity` es opcional en el contrato; las estrategias que comen usan una porción por defecto. `noEat` no necesita utilizar sus argumentos, pero quien llama a `performEat` siempre debe proporcionar una comida.
+## 2. Reparto de estrategias
 
-## Reflexión: tipos estructurales
+| Pato | Vuelo | Graznido | Comer |
+| --- | --- | --- | --- |
+| `MallardDuck` | `flyWithWings` | `quack` | `eatOnlyGrain` |
+| `RubberDuck` | `flyNoWay` | `squeak` | `noEat` |
+| `DecoyDuck` | `flyNoWay` | `muteQuack` | `eatAnything` |
 
-Las funciones evitan crear una clase por cada algoritmo y permiten pasar o reemplazar cada estrategia directamente. La delegación y la posibilidad de intercambiar comportamientos, propias de Strategy, se mantienen.
+`quantity` es opcional en el contrato, así que quien implementa decide qué hacer cuando no llega: `eatAnything` y `eatOnlyGrain` usan una porción por defecto, y `noEat` la ignora. Quien llama, en cambio, siempre debe indicar la comida.
 
-TypeScript usa un sistema de tipos **estructural**: compara las firmas, no los nombres de los alias. Como `FlyBehavior` y `QuackBehavior` son ambos `() => void`, esta llamada compila, aunque no tenga sentido para el dominio:
+## 3. Salida esperada
+
+```text
+Soy un pato Mallard.
+¡Estoy volando con alas!
+¡Quack, quack!
+Estoy comiendo 3 porción(es) de grano.
+No puedo comer pan por mi alergia.
+No puedo comer.
+No puedo comer.
+Estoy comiendo 1 porción(es) de pan.
+Estoy comiendo 2 porción(es) de semilla.
+Estoy comiendo 2 porción(es) de pan.
+No puedo volar.
+```
+
+## 4. Respuestas a las preguntas de reflexión
+
+**1. ¿Qué ventaja aportan las funciones como estrategias?**
+
+El comportamiento deja de necesitar una clase: cada algoritmo es una función o incluso una expresión lambda, y se pasa igual que cualquier otro valor. El polimorfismo de Strategy se mantiene (el contexto no sabe qué algoritmo ejecuta), pero sin `new` por estrategia ni jerarquías paralelas de clases. Con funciones sin estado, además, todas las instancias del mismo pato comparten la misma referencia y no hay objetos de comportamiento que administrar.
+
+**2. ¿TypeScript impide cruzar un comportamiento de graznido al vuelo?**
+
+No lo impide, y la razón merece atención: el problema aparece **recién con la versión funcional**. Antes, `FlyBehavior` exigía un método `fly()` y `QuackBehavior` un método `quack()`; como TypeScript compara estructuras, un objeto con `quack()` no podía pasar donde se esperaba `fly()`, porque le faltaba justamente `fly`. El nombre del método era lo que los distinguía. Al convertir ambos a `() => void`, la firma queda reducida a "no recibe nada y no devuelve nada" y el nombre desaparece, de modo que esta llamada compila sin errores:
 
 ```ts
 mallard.setFlyBehavior(muteQuack);
 ```
 
-Por tanto, los alias documentan la intención, pero no distinguen por sí solos ambas estrategias. Si fuera necesario impedir esa asignación, se podrían utilizar tipos diferenciados mediante propiedades discriminantes u otra técnica de tipado nominal.
+El compilador solo verifica la forma. El alias documenta la intención para quien lee, pero no protege el dominio. Si se necesitara esa protección, habría que volver a aportar un discriminante, por ejemplo una propiedad literal distinta en cada tipo:
+
+```ts
+type FlyBehavior = { kind: "fly"; run: () => void };
+type QuackBehavior = { kind: "quack"; run: () => void };
+```
+
+Otra alternativa es dejarlos como clases o interfaces con nombres de método, que es lo que el planteamiento ya hacía bien.
+
+**3. ¿Qué recibe `this` dentro de la estrategia?**
+
+`this.flyBehavior()` es una llamada con receptor: si la estrategia estuviera escrita con `function`, recibiría el **pato** como `this`, aunque su cuerpo no lo espere. Con arrow functions eso no ocurre, porque no tienen `this` propio y quedan atadas al ámbito donde se definieron. Por eso conviene declararlas como arrow functions: evita que el contexto del llamador se filtre dentro de la estrategia y hace que el comportamiento sea realmente independiente de `Duck`.
+
+> [!TIP] Regla de oro
+> **Strategy** responde *"cómo se hace"*. En su forma funcional, el "cómo" es un valor que se inyecta y se puede reemplazar en ejecución; el contexto solo lo invoca.
