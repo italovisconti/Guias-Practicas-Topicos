@@ -114,45 +114,78 @@ function transformPokemon(data: PokemonAPIResponse): Pokemon {
 
 ### Paso 2.1: Fetch básico con normalización y manejo de errores
 
-**EJERCICIO 2:** Implementa una función asíncrona que obtenga un Pokémon por ID o nombre. Ten en cuenta que PokeAPI rechaza nombres en mayúsculas (`"Pikachu"` devuelve HTTP 404), por lo que conviene normalizar el identificador antes de construir la URL:
+**EJERCICIO 2:** Implementa una función asíncrona que obtenga un Pokémon por ID o nombre. Ten en cuenta que PokeAPI rechaza nombres en mayúsculas (`"Pikachu"` devuelve HTTP 404), por lo que conviene normalizar el identificador antes de construir la URL. Además, las redes fallan: distingue entre un error **definitivo** (404, no tiene sentido reintentar) y uno **transitorio** (fallo de red, HTTP 5xx o 429), que se reintenta con espera exponencial (*exponential backoff*, visto en la Unidad VI):
 
 ```typescript
-async function fetchPokemon(identifier: string | number): Promise<Pokemon> {
-  try {
-    // TODO: Implementar
-    // 1. Normalizar identifier (trim + toLowerCase)
-    // 2. Hacer fetch a la API usando encodeURIComponent
-    // 3. Verificar que response.ok sea true; si no, lanzar un Error descriptivo
-    // 4. Convertir a JSON y transformar con transformPokemon()
-  } catch (error) {
-    // TODO: Registrar el error y relanzarlo
-  }
+class PokemonNotFoundError extends Error {}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchPokemon(
+  identifier: string | number,
+  maxAttempts: number = 3
+): Promise<Pokemon> {
+  // TODO: Implementar
+  // 1. Normalizar identifier (trim + toLowerCase) y construir la URL con encodeURIComponent
+  // 2. Bucle de intentos (1..maxAttempts) con try / catch:
+  //    - fetch a la API
+  //    - si status es 404, lanzar PokemonNotFoundError (no se reintenta)
+  //    - si !response.ok, lanzar un Error con el código HTTP
+  //    - convertir a JSON y transformar con transformPokemon()
+  // 3. En el catch: si es PokemonNotFoundError o ya no quedan intentos, relanzar el error
+  //    (sin console.error: quien llama decide cómo registrarlo)
+  // 4. Si no, esperar 300 * 2 ** (attempt - 1) ms con sleep() y reintentar
 }
 ```
 
 **Caso de prueba esperado:**
 - `await fetchPokemon('Pikachu')` debe retornar el objeto `Pokemon` de Pikachu (`id: 25`, `speed: 90`).
-- `await fetchPokemon('no-existe-99999')` debe lanzar un `Error` indicando que no se encontró el Pokémon.
+- `await fetchPokemon('no-existe-99999')` debe lanzar un `PokemonNotFoundError` de inmediato, sin reintentos.
+- Ante un fallo de red, debe imprimir `🔁 Reintento ...` hasta `maxAttempts` y luego relanzar el error.
 
 <details>
 <summary>💡 Ver solución</summary>
 
 ```typescript
-async function fetchPokemon(identifier: string | number): Promise<Pokemon> {
-  try {
-    const normalized = String(identifier).trim().toLowerCase();
-    const url = `https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(normalized)}`;
-    const response = await fetch(url);
+class PokemonNotFoundError extends Error {}
 
-    if (!response.ok) {
-      throw new Error(`Pokémon no encontrado: ${identifier} (HTTP ${response.status})`);
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchPokemon(
+  identifier: string | number,
+  maxAttempts: number = 3
+): Promise<Pokemon> {
+  const normalized = String(identifier).trim().toLowerCase();
+  const url = `https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(normalized)}`;
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url);
+
+      // Un 404 es definitivo: reintentar no cambiará el resultado
+      if (response.status === 404) {
+        throw new PokemonNotFoundError(`Pokémon no encontrado: ${identifier}`);
+      }
+      if (!response.ok) {
+        throw new Error(`Error HTTP ${response.status} al obtener ${identifier}`);
+      }
+
+      const data = (await response.json()) as PokemonAPIResponse;
+      return transformPokemon(data);
+    } catch (error) {
+      if (error instanceof PokemonNotFoundError || attempt >= maxAttempts) {
+        throw error; // Quien llama decide cómo registrar el error
+      }
+
+      // Fallo transitorio (red o HTTP 5xx/429): espera exponencial y reintenta
+      const delay = 300 * 2 ** (attempt - 1);
+      console.warn(`🔁 Reintento ${attempt}/${maxAttempts - 1} para "${identifier}" en ${delay}ms`);
+      await sleep(delay);
     }
-
-    const data = (await response.json()) as PokemonAPIResponse;
-    return transformPokemon(data);
-  } catch (error) {
-    console.error(`Error obteniendo Pokémon (${identifier}):`, error);
-    throw error;
   }
 }
 ```
@@ -575,7 +608,7 @@ class BattleSimulator {
     // 1. Usar this.speedComparator.max(p1, p2) para elegir quién ataca primero
     // 2. Mantener objetos locales { pokemon, hp } para attacker y defender
     // 3. En cada turno (hasta maxRounds = 50):
-    //    - daño = Math.max(1, (attacker.pokemon.attack - defender.pokemon.defense) * 0.5)
+    //    - daño = Math.max(1, (atk * atk / (atk + def)) * 0.5), con atk y def del atacante y defensor
     //    - restar daño a defender.hp e incrementar rounds
     //    - si defender.hp <= 0, detener el bucle
     //    - intercambiar attacker y defender
@@ -617,9 +650,11 @@ class BattleSimulator {
     let defender = { pokemon: second, hp: second.hp };
 
     while (attacker.hp > 0 && defender.hp > 0 && rounds < maxRounds) {
+      // Fórmula proporcional: la defensa reduce el daño sin anularlo
       const damage = Math.max(
         1,
-        (attacker.pokemon.attack - defender.pokemon.defense) * 0.5
+        ((attacker.pokemon.attack * attacker.pokemon.attack) /
+          (attacker.pokemon.attack + defender.pokemon.defense)) * 0.5
       );
       defender.hp -= damage;
       rounds++;
@@ -854,9 +889,9 @@ function fetchWithTimeout<T>(
 
 Consulta `https://pokeapi.co/api/v2/pokemon?limit=151` para obtener la lista de los 151 Pokémon originales (`results: Array<{ name: string; url: string }>`), selecciona 8 nombres al azar sin repetir y pásalos directamente a `tournament.runTournament(nombresAleatorios)`.
 
-### Bonus 3: Reintentos y ventajas de tipo
+### Bonus 3: Reintentos genéricos y ventajas de tipo
 
-1. Envuelve las llamadas HTTP en una función `fetchWithRetry` con espera exponencial (*exponential backoff*), tal como se estudió en la Unidad VI.
+1. Extrae la lógica de reintentos de `fetchPokemon` a una función genérica `retry<T>(fn, maxAttempts)` reutilizable para cualquier petición.
 2. Agrega una tabla de multiplicadores por tipo (`fire` vs `grass`, `water` vs `fire`, etc.) dentro de `BattleSimulator` para que las batallas no dependan únicamente de estadísticas base.
 
 ---

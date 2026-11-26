@@ -74,21 +74,43 @@ function transformPokemon(data: PokemonAPIResponse): Pokemon {
 // PARTE 2: PROGRAMACIÓN ASÍNCRONA - FETCHING
 // ------
 
-async function fetchPokemon(identifier: string | number): Promise<Pokemon> {
-  try {
-    const normalized = String(identifier).trim().toLowerCase();
-    const url = `https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(normalized)}`;
-    const response = await fetch(url);
+class PokemonNotFoundError extends Error {}
 
-    if (!response.ok) {
-      throw new Error(`Pokémon no encontrado: ${identifier} (HTTP ${response.status})`);
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchPokemon(
+  identifier: string | number,
+  maxAttempts: number = 3
+): Promise<Pokemon> {
+  const normalized = String(identifier).trim().toLowerCase();
+  const url = `https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(normalized)}`;
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url);
+
+      // Un 404 es definitivo: reintentar no cambiará el resultado
+      if (response.status === 404) {
+        throw new PokemonNotFoundError(`Pokémon no encontrado: ${identifier}`);
+      }
+      if (!response.ok) {
+        throw new Error(`Error HTTP ${response.status} al obtener ${identifier}`);
+      }
+
+      const data = (await response.json()) as PokemonAPIResponse;
+      return transformPokemon(data);
+    } catch (error) {
+      if (error instanceof PokemonNotFoundError || attempt >= maxAttempts) {
+        throw error; // Quien llama decide cómo registrar el error
+      }
+
+      // Fallo transitorio (red o HTTP 5xx/429): espera exponencial y reintenta
+      const delay = 300 * 2 ** (attempt - 1);
+      console.warn(`🔁 Reintento ${attempt}/${maxAttempts - 1} para "${identifier}" en ${delay}ms`);
+      await sleep(delay);
     }
-
-    const data = (await response.json()) as PokemonAPIResponse;
-    return transformPokemon(data);
-  } catch (error) {
-    console.error(`Error obteniendo Pokémon (${identifier}):`, error);
-    throw error;
   }
 }
 
@@ -319,9 +341,11 @@ class BattleSimulator {
     let defender = { pokemon: second, hp: second.hp };
 
     while (attacker.hp > 0 && defender.hp > 0 && rounds < maxRounds) {
+      // Fórmula proporcional: la defensa reduce el daño sin anularlo
       const damage = Math.max(
         1,
-        (attacker.pokemon.attack - defender.pokemon.defense) * 0.5
+        ((attacker.pokemon.attack * attacker.pokemon.attack) /
+          (attacker.pokemon.attack + defender.pokemon.defense)) * 0.5
       );
       defender.hp -= damage;
       rounds++;
