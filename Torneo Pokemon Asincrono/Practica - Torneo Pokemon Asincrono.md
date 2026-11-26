@@ -2,36 +2,44 @@
 
 ## Introducción
 
-En esta práctica, crearás un sistema que simula un **torneo Pokémon** consumiendo datos de la [PokeAPI](https://pokeapi.co/). El sistema deberá:
+En esta práctica crearás un sistema que simula un **torneo Pokémon** consumiendo datos de la [PokeAPI](https://pokeapi.co/). El sistema deberá:
 
-1. **Buscar Pokémon** de forma asíncrona
-2. **Comparar estadísticas** usando programación genérica
-3. **Simular batallas** combinando ambos conceptos
-4. **Cachear resultados** para optimizar peticiones
+1. **Obtener datos de Pokémon** de forma asíncrona mediante peticiones **HTTP** *Hypertext Transfer Protocol*.
+2. **Comparar estadísticas** mediante programación genérica.
+3. **Simular batallas y rondas eliminatorias** combinando ambos conceptos.
+4. **Cachear resultados** (incluidas peticiones en curso) para optimizar el rendimiento.
 
 ### 🌐 API a Utilizar
 
-**PokeAPI**: https://pokeapi.co/
+**PokeAPI v2**: `https://pokeapi.co/` (sin clave de acceso y con formato **JSON** *JavaScript Object Notation*).
 
-Endpoints principales:
-- `https://pokeapi.co/api/v2/pokemon/{id o nombre}` - Obtener un Pokémon
-- `https://pokeapi.co/api/v2/pokemon?limit=151` - Lista de Pokémon (primera generación)
+Endpoints principales de esta **API** *Application Programming Interface*:
+- `https://pokeapi.co/api/v2/pokemon/{id o nombre}` — Obtener un Pokémon específico.
+- `https://pokeapi.co/api/v2/pokemon?limit=151` — Listar los Pokémon de la primera generación (se utiliza en la sección Bonus).
 
 ---
 
-## 🎯 Parte 1: Setup Inicial y Tipos Base
+## 🎯 Parte 1: Configuración Inicial y Tipos Base
 
-### Paso 1.1: Crear el archivo TypeScript
+### Paso 1.1: Crear y ejecutar el archivo TypeScript
 
-Crea un archivo `pokemon-tournament.ts` (o usa el TS Playground) con los tipos básicos:
+Crea un archivo llamado `pokemon-tournament.ts` (o utiliza el [TS Playground](https://www.typescriptlang.org/play/)).
+
+Para ejecutarlo localmente desde la terminal:
+- **Node.js 22.6+ / 24+:** `node pokemon-tournament.ts` (soporta TypeScript nativamente).
+- **Con `tsx` (desde Node.js 18+):** `npx tsx pokemon-tournament.ts`.
+
+> [!NOTE]
+> La función global `fetch()` está disponible de forma nativa a partir de **Node.js 18** y en todos los navegadores modernos. Para mantener compatibilidad directa con la ejecución nativa en Node.js (`strip-only`), evita usar propiedades abreviadas en parámetros del constructor (`constructor(private campo: Tipo)`) y declara los atributos explícitamente en cada clase.
+
+Agrega los tipos iniciales en `pokemon-tournament.ts`:
 
 ```typescript
-// Tipos para la respuesta de la API
+// Subconjunto de campos utilizados de la respuesta de PokeAPI
+// (la API devuelve campos adicionales como height, weight y sprites)
 interface PokemonAPIResponse {
   id: number;
   name: string;
-  height: number;
-  weight: number;
   stats: Array<{
     base_stat: number;
     stat: {
@@ -43,9 +51,6 @@ interface PokemonAPIResponse {
       name: string;
     };
   }>;
-  sprites: {
-    front_default: string;
-  };
 }
 
 // Nuestro modelo simplificado
@@ -58,24 +63,27 @@ interface Pokemon {
   speed: number;
   types: string[];
 }
+
+type PokemonStat = keyof Pick<Pokemon, 'hp' | 'attack' | 'defense' | 'speed'>;
 ```
 
 ### Paso 1.2: Función de transformación
 
-**EJERCICIO 1:** Implementa una función que transforme la respuesta de la API a nuestro modelo:
+**EJERCICIO 1:** Implementa una función que transforme la respuesta de la API a nuestro modelo `Pokemon`:
 
 ```typescript
 function transformPokemon(data: PokemonAPIResponse): Pokemon {
   // TODO: Implementar transformación
-  // Pista: usa .find() para buscar cada stat por nombre
-  // Los nombres de stats son: "hp", "attack", "defense", "speed"
+  // Pista: usa .find() para buscar cada estadística por nombre:
+  // "hp", "attack", "defense", "speed"
 }
 ```
 
-Para conocer la respuesta puedes hacer una peticion a https://pokeapi.co/api/v2/pokemon/1 y ver su estructura. Tambien puedes usar herramientas como Postman o simplemente el navegador.
-Pero la *recomendación* es usar la documentación oficial de la API (averigualo tu mismo).
+Para conocer la estructura exacta de la respuesta, consulta la [documentación oficial de PokeAPI](https://pokeapi.co/docs/v2#pokemon) o realiza una petición de prueba en el navegador a la **URL** *Uniform Resource Locator* `https://pokeapi.co/api/v2/pokemon/1`.
 
-Por otro lado, la funcion find te permite buscar un elemento en un array que cumpla con una condicion especifica. Esta funcion es una funcion de orden superior que recibe como parametro una funcion callback que define la condicion de busqueda.
+Recuerda que el método `Array.prototype.find()` es una función de orden superior que recibe un *callback* con la condición de búsqueda y retorna el primer elemento coincidente (o `undefined` si no existe).
+
+**Caso de prueba esperado:** si `data` corresponde a Bulbasaur (`id: 1`), `transformPokemon(data)` debe retornar `{ id: 1, name: 'bulbasaur', hp: 45, attack: 49, defense: 49, speed: 45, types: ['grass', 'poison'] }`.
 
 <details>
 <summary>💡 Ver solución</summary>
@@ -83,7 +91,7 @@ Por otro lado, la funcion find te permite buscar un elemento en un array que cum
 ```typescript
 function transformPokemon(data: PokemonAPIResponse): Pokemon {
   const getStat = (statName: string): number => {
-    const stat = data.stats.find(s => s.stat.name === statName);
+    const stat = data.stats.find((s) => s.stat.name === statName);
     return stat ? stat.base_stat : 0;
   };
 
@@ -94,7 +102,7 @@ function transformPokemon(data: PokemonAPIResponse): Pokemon {
     attack: getStat('attack'),
     defense: getStat('defense'),
     speed: getStat('speed'),
-    types: data.types.map(t => t.type.name)
+    types: data.types.map((t) => t.type.name),
   };
 }
 ```
@@ -102,26 +110,29 @@ function transformPokemon(data: PokemonAPIResponse): Pokemon {
 
 ---
 
-## ⚡ Parte 2: Programación Asíncrona - Fetching Pokémon
+## ⚡ Parte 2: Programación Asíncrona — Fetching de Pokémon
 
-### Paso 2.1: Fetch básico con manejo de errores
+### Paso 2.1: Fetch básico con normalización y manejo de errores
 
-**EJERCICIO 2:** Implementa una función que obtenga un Pokémon por ID o nombre:
+**EJERCICIO 2:** Implementa una función asíncrona que obtenga un Pokémon por ID o nombre. Ten en cuenta que PokeAPI rechaza nombres en mayúsculas (`"Pikachu"` devuelve HTTP 404), por lo que conviene normalizar el identificador antes de construir la URL:
 
 ```typescript
 async function fetchPokemon(identifier: string | number): Promise<Pokemon> {
   try {
     // TODO: Implementar
-    // 1. Hacer fetch a la API
-    // 2. Verificar que response.ok sea true
-    // 3. Convertir a JSON
-    // 4. Transformar usando transformPokemon()
-    // 5. Manejar errores apropiadamente
+    // 1. Normalizar identifier (trim + toLowerCase)
+    // 2. Hacer fetch a la API usando encodeURIComponent
+    // 3. Verificar que response.ok sea true; si no, lanzar un Error descriptivo
+    // 4. Convertir a JSON y transformar con transformPokemon()
   } catch (error) {
-    // TODO: Manejar error
+    // TODO: Registrar el error y relanzarlo
   }
 }
 ```
+
+**Caso de prueba esperado:**
+- `await fetchPokemon('Pikachu')` debe retornar el objeto `Pokemon` de Pikachu (`id: 25`, `speed: 90`).
+- `await fetchPokemon('no-existe-99999')` debe lanzar un `Error` indicando que no se encontró el Pokémon.
 
 <details>
 <summary>💡 Ver solución</summary>
@@ -129,35 +140,40 @@ async function fetchPokemon(identifier: string | number): Promise<Pokemon> {
 ```typescript
 async function fetchPokemon(identifier: string | number): Promise<Pokemon> {
   try {
-    const url = `https://pokeapi.co/api/v2/pokemon/${identifier}`;
+    const normalized = String(identifier).trim().toLowerCase();
+    const url = `https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(normalized)}`;
     const response = await fetch(url);
-    
+
     if (!response.ok) {
-      throw new Error(`Pokémon no encontrado: ${identifier}`);
+      throw new Error(`Pokémon no encontrado: ${identifier} (HTTP ${response.status})`);
     }
-    
-    const data: PokemonAPIResponse = await response.json();
+
+    const data = (await response.json()) as PokemonAPIResponse;
     return transformPokemon(data);
   } catch (error) {
-    console.error(`Error obteniendo Pokémon:`, error);
+    console.error(`Error obteniendo Pokémon (${identifier}):`, error);
     throw error;
   }
 }
 ```
 </details>
 
-### Paso 2.2: Fetch múltiple en paralelo
+### Paso 2.2: Carga múltiple concurrente (`Promise.all`)
 
-**EJERCICIO 3:** Implementa una función que obtenga múltiples Pokémon en paralelo:
+**EJERCICIO 3:** Implementa una función que obtenga múltiples Pokémon de forma **concurrente** (lanzando todas las peticiones de entrada/salida al mismo tiempo en el Event Loop en lugar de esperar una por una):
 
 ```typescript
 async function fetchMultiplePokemon(
   identifiers: (string | number)[]
 ): Promise<Pokemon[]> {
-  // TODO: Usar Promise.all() para hacer todas las peticiones en paralelo
-  // Pista: usa map() para crear un array de promesas
+  // TODO: Usar map() + Promise.all() para lanzar todas las peticiones concurrentemente
 }
 ```
+
+> [!WARNING]
+> Nunca uses `identifiers.forEach(async (id) => ...)` cuando necesites esperar resultados: `forEach` ignora las promesas que devuelve el *callback*. Usa `.map()` combinado con `Promise.all()` o `Promise.allSettled()` para ejecución concurrente, o `for...of` cuando requieras ejecución secuencial estricta.
+
+**Caso de prueba esperado:** `await fetchMultiplePokemon([1, 4, 7])` retorna un arreglo de 3 elementos (`bulbasaur`, `charmander`, `squirtle`) en aproximadamente el tiempo de la petición más lenta, no la suma de las tres.
 
 <details>
 <summary>💡 Ver solución</summary>
@@ -166,67 +182,78 @@ async function fetchMultiplePokemon(
 async function fetchMultiplePokemon(
   identifiers: (string | number)[]
 ): Promise<Pokemon[]> {
-  const promises = identifiers.map(id => fetchPokemon(id));
-  return await Promise.all(promises);
+  return Promise.all(identifiers.map((id) => fetchPokemon(id)));
 }
 ```
 </details>
 
-### Paso 2.3: Fetch con timeout (NO ES NECESARIO PARA LA PRACTICA)
+### Paso 2.3: Carga múltiple resiliente (`Promise.allSettled`)
 
-**EJERCICIO 4 (Desafío):** Implementa una versión con timeout para evitar esperas infinitas:
+Con `Promise.all()`, si un solo Pokémon falla, **todo el lote falla**. En un torneo real conviene descartar los registros inválidos con una advertencia y continuar con los válidos.
+
+**EJERCICIO 4:** Implementa `fetchMultiplePokemonResilient` usando `Promise.allSettled()`:
 
 ```typescript
-function fetchWithTimeout<T>(
-  promise: Promise<T>,
-  timeout: number = 5000
-): Promise<T> {
-  // TODO: Implementar usando Promise.race()
-  // Crear una promesa que rechace después de 'timeout' ms
+async function fetchMultiplePokemonResilient(
+  identifiers: (string | number)[]
+): Promise<Pokemon[]> {
+  // TODO:
+  // 1. Ejecutar Promise.allSettled() sobre identifiers.map(...)
+  // 2. Recorrer los resultados:
+  //    - Si status es "fulfilled", agregar value al resultado
+  //    - Si status es "rejected", mostrar una advertencia con console.warn()
+  // 3. Retornar únicamente los Pokémon válidos
 }
 ```
+
+**Caso de prueba esperado:** `await fetchMultiplePokemonResilient([1, 'no-existe-99999', 25])` imprime una advertencia para `'no-existe-99999'` y retorna un arreglo con `bulbasaur` y `pikachu` (longitud 2).
 
 <details>
 <summary>💡 Ver solución</summary>
 
 ```typescript
-function fetchWithTimeout<T>(
-  promise: Promise<T>,
-  timeout: number = 5000
-): Promise<T> {
-  const timeoutPromise = new Promise<T>((_, reject) => {
-    setTimeout(() => {
-      reject(new Error(`Timeout después de ${timeout}ms`));
-    }, timeout);
-  });
-  
-  return Promise.race([promise, timeoutPromise]);
-}
+async function fetchMultiplePokemonResilient(
+  identifiers: (string | number)[]
+): Promise<Pokemon[]> {
+  const results = await Promise.allSettled(
+    identifiers.map((id) => fetchPokemon(id))
+  );
 
-// Uso:
-async function fetchPokemonWithTimeout(
-  identifier: string | number
-): Promise<Pokemon> {
-  return fetchWithTimeout(fetchPokemon(identifier), 3000);
+  const validPokemon: Pokemon[] = [];
+
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      validPokemon.push(result.value);
+    } else {
+      const reason =
+        result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason);
+      console.warn(`⚠️ No se pudo cargar "${identifiers[index]}": ${reason}`);
+    }
+  });
+
+  return validPokemon;
 }
 ```
 </details>
 
 ---
 
-## 🧬 Parte 3: Programación Genérica - Sistema de Comparación
+## 🧬 Parte 3: Programación Genérica — Comparación y Caché
 
 ### Paso 3.1: Comparador genérico
 
-**EJERCICIO 5:** Crea una clase genérica para comparar cualquier tipo de valor:
+**EJERCICIO 5:** Crea una clase genérica para comparar cualquier tipo de valor (`Comparator<T>` será utilizada más adelante por el simulador de batallas y por el torneo):
 
 ```typescript
 class Comparator<T> {
   // TODO: Implementar
-  // - Constructor: recibe una función que compara dos elementos (retorna negativo si a<b, 0 si igual, positivo si a>b)
+  // - Atributo privado compareFunction: (a: T, b: T) => number
+  // - Constructor: recibe una función de comparación (negativo si a < b, 0 si son iguales, positivo si a > b)
   // - Método max(a: T, b: T): T → retorna el mayor de dos elementos
   // - Método min(a: T, b: T): T → retorna el menor de dos elementos
-  // - Método sort(items: T[]): T[] → ordena un array sin modificar el original
+  // - Método sort(items: T[]): T[] → ordena una copia del arreglo sin modificar el original
 }
 ```
 
@@ -237,57 +264,38 @@ class Comparator<T> {
 class Comparator<T> {
   private compareFunction: (a: T, b: T) => number;
 
-  // Constructor que recibe una función de comparación personalizada
-  // La función retorna: número negativo si a < b, 0 si a == b, positivo si a > b
   constructor(compareFunction: (a: T, b: T) => number) {
     this.compareFunction = compareFunction;
   }
 
-  // Retorna el mayor de dos elementos usando la función de comparación
-  // Si compareFunction(a, b) > 0 significa que a es mayor, retorna a. Si no, retorna b.
   max(a: T, b: T): T {
     return this.compareFunction(a, b) > 0 ? a : b;
   }
 
-  // Retorna el menor de dos elementos usando la función de comparación
-  // Si compareFunction(a, b) < 0 significa que a es menor, retorna a. Si no, retorna b.
   min(a: T, b: T): T {
     return this.compareFunction(a, b) < 0 ? a : b;
   }
 
-  // Ordena un array de elementos sin modificar el original ([...items] crea una copia)
-  // Usa la función de comparación para determinar el orden
   sort(items: T[]): T[] {
     return [...items].sort(this.compareFunction);
   }
 }
-
-// Ejemplo de uso:
-const numberComparator = new Comparator<number>((a, b) => a - b);
-console.log(numberComparator.max(5, 10)); // 10
-console.log(numberComparator.min(5, 10)); // 5
-
-const pokemonAttackComparator = new Comparator<Pokemon>(
-  (a, b) => a.attack - b.attack
-);
-console.log(pokemonAttackComparator.max(bulbasaur, charizard)); // El que tenga más ataque
 ```
 </details>
 
 ### Paso 3.2: Selector de estadísticas genérico
 
-**EJERCICIO 6:** Crea una función genérica para seleccionar propiedades:
+**EJERCICIO 6:** Crea una función genérica para leer propiedades de forma segura y úsala para construir comparadores de Pokémon por estadística:
 
 ```typescript
 function getProperty<T, K extends keyof T>(obj: T, key: K): T[K] {
   return obj[key];
 }
 
-// TODO: Úsala para crear una función que compare Pokémon por cualquier stat
 function comparePokemonByStat(
-  stat: keyof Pick<Pokemon, 'hp' | 'attack' | 'defense' | 'speed'>
+  stat: PokemonStat
 ): (a: Pokemon, b: Pokemon) => number {
-  // TODO: Implementar
+  // TODO: Retornar una función que compare a y b usando getProperty()
 }
 ```
 
@@ -296,36 +304,44 @@ function comparePokemonByStat(
 
 ```typescript
 function comparePokemonByStat(
-  stat: keyof Pick<Pokemon, 'hp' | 'attack' | 'defense' | 'speed'>
+  stat: PokemonStat
 ): (a: Pokemon, b: Pokemon) => number {
   return (a: Pokemon, b: Pokemon) => {
     return getProperty(a, stat) - getProperty(b, stat);
   };
 }
-
-// Uso:
-const speedComparator = new Comparator(comparePokemonByStat('speed'));
 ```
 </details>
 
-### Paso 3.3: Cache genérico
+### Paso 3.3: Caché genérico con métricas
 
-**EJERCICIO 7:** Implementa un sistema de cache genérico:
+**EJERCICIO 7:** Implementa una clase `Cache<K, V>` que envuelva un `Map<K, V>` y además registre estadísticas reales de uso (`hits`, `misses` y tasa de aciertos `hitRate`):
 
 ```typescript
+interface CacheStats {
+  hits: number;
+  misses: number;
+  size: number;
+  hitRate: string;
+}
+
 class Cache<K, V> {
   private cache: Map<K, V>;
+  private hits: number = 0;
+  private misses: number = 0;
 
   constructor() {
     this.cache = new Map();
   }
 
   // TODO: Implementar métodos:
-  // - get(key: K): V | undefined → retorna el valor asociado a una clave, o undefined si no existe
-  // - set(key: K, value: V): void → almacena un par clave-valor en el cache
-  // - has(key: K): boolean → verifica si una clave existe en el cache
-  // - clear(): void → elimina todos los elementos del cache
+  // - get(key: K): V | undefined → si existe la clave, incrementa hits y retorna el valor; si no, incrementa misses y retorna undefined
+  // - set(key: K, value: V): void → almacena o actualiza un par clave-valor
+  // - has(key: K): boolean → verifica si la clave existe sin alterar métricas
+  // - delete(key: K): boolean → elimina una clave específica
+  // - clear(): void → limpia el Map y reinicia hits y misses a 0
   // - size(): number → retorna la cantidad de elementos almacenados
+  // - getStats(): CacheStats → retorna { hits, misses, size, hitRate }
 }
 ```
 
@@ -335,156 +351,207 @@ class Cache<K, V> {
 ```typescript
 class Cache<K, V> {
   private cache: Map<K, V>;
+  private hits: number = 0;
+  private misses: number = 0;
 
   constructor() {
     this.cache = new Map();
   }
 
-  // Obtiene un valor del cache usando su clave
-  // Retorna undefined si la clave no existe (el Map lo hace automáticamente)
   get(key: K): V | undefined {
-    return this.cache.get(key);
+    if (this.cache.has(key)) {
+      this.hits++;
+      return this.cache.get(key);
+    }
+    this.misses++;
+    return undefined;
   }
 
-  // Almacena un par clave-valor en el cache
-  // Si la clave ya existe, actualiza su valor
   set(key: K, value: V): void {
     this.cache.set(key, value);
   }
 
-  // Verifica si una clave existe en el cache sin obtener su valor
-  // Útil para validar antes de hacer una operación costosa
   has(key: K): boolean {
     return this.cache.has(key);
   }
 
-  // Limpia completamente el cache eliminando todos los elementos
-  // Se usa cuando quieres descartar datos almacenados
-  clear(): void {
-    this.cache.clear();
+  delete(key: K): boolean {
+    return this.cache.delete(key);
   }
 
-  // Retorna la cantidad total de elementos en el cache
-  // Útil para monitorear el tamaño del cache
+  clear(): void {
+    this.cache.clear();
+    this.hits = 0;
+    this.misses = 0;
+  }
+
   size(): number {
     return this.cache.size;
   }
+
+  getStats(): CacheStats {
+    const total = this.hits + this.misses;
+    const hitRate =
+      total === 0 ? '0.0%' : `${((this.hits / total) * 100).toFixed(1)}%`;
+
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      size: this.cache.size,
+      hitRate,
+    };
+  }
 }
-
-// Uso con Pokémon:
-const pokemonCache = new Cache<string | number, Pokemon>();
-
-// Guardar un Pokémon
-pokemonCache.set(1, bulbasaur);
-
-// Verificar si existe
-if (pokemonCache.has(1)) {
-  console.log("El Pokémon está en cache");
-  const pokemon = pokemonCache.get(1); // Obtener del cache
-}
-
-// Ver cuántos elementos hay
-console.log(`Pokémon en cache: ${pokemonCache.size()}`);
-
-// Limpiar todo
-pokemonCache.clear();
 ```
 </details>
 
 ---
 
-## ⚔️ Parte 4: Juntando Todo - Sistema de Batallas
+## ⚔️ Parte 4: Integración — Servicio, Batallas y Torneo
 
-### Paso 4.1: PokemonService con cache
+### Paso 4.1: `PokemonService` con caché de promesas en vuelo
 
-**EJERCICIO 8:** Crea un servicio que combine async + cache:
+Considera la llamada `getBatch([1, 25, 1, 4, 25])`. Si el caché solo guardara valores `Pokemon` **después** de que termine el `await fetchPokemon()`, las 5 llamadas en `Promise.all` consultarían el caché en el mismo instante inicial y todas verían un caché vacío, disparando 5 peticiones HTTP en lugar de 3.
+
+La solución estándar es almacenar en el caché la **`Promise<Pokemon>` en curso** en el mismo momento en que se inicia la petición (y eliminarla si falla para permitir reintentos). Además, al normalizar las claves como `string` en minúsculas e indexar tanto por `id` como por `name`, consultar `25`, `'25'` o `'Pikachu'` reutiliza exactamente la misma entrada.
+
+**EJERCICIO 8:** Implementa `PokemonService`:
 
 ```typescript
 class PokemonService {
-  private cache: Cache<string | number, Pokemon>;
+  private cache: Cache<string, Promise<Pokemon>>;
 
   constructor() {
     this.cache = new Cache();
   }
 
+  private normalizeKey(identifier: string | number): string {
+    return String(identifier).trim().toLowerCase();
+  }
+
   async getPokemon(identifier: string | number): Promise<Pokemon> {
-    // TODO: 
-    // 1. Verificar si está en cache
-    // 2. Si está, retornarlo
-    // 3. Si no, hacer fetch, guardarlo en cache y retornarlo
+    // TODO:
+    // 1. Normalizar clave y consultar this.cache.get(key)
+    // 2. Si existe promesa en caché, imprimir "✅ Cache hit" y retornarla
+    // 3. Si no existe, crear la promesa con fetchPokemon(key):
+    //    - Al resolver: registrar también String(pokemon.id) y pokemon.name.toLowerCase()
+    //    - Al rechazar: borrar key del caché (this.cache.delete(key)) y relanzar el error
+    // 4. Guardar la promesa en caché ANTES de retornarla
   }
 
   async getBatch(identifiers: (string | number)[]): Promise<Pokemon[]> {
-    // TODO: Similar a getPokemon pero con múltiples
+    // TODO: Ejecutar getPokemon en paralelo con Promise.all()
+  }
+
+  async getBatchResilient(identifiers: (string | number)[]): Promise<Pokemon[]> {
+    // TODO: Igual que getBatch, pero usando Promise.allSettled() para omitir fallos
   }
 
   clearCache(): void {
     this.cache.clear();
   }
+
+  getCacheSize(): number {
+    return this.cache.size();
+  }
+
+  getCacheStats(): CacheStats {
+    return this.cache.getStats();
+  }
 }
 ```
+
+**Caso de prueba esperado:**
+- `await service.getBatch([1, 25, 1, 4, 25])` debe imprimir exactamente **3** líneas `🌐 Fetching` (`1`, `25`, `4`) y **2** líneas `✅ Cache hit` (`1`, `25`).
+- Una llamada posterior `await service.getPokemon('Pikachu')` debe imprimir `✅ Cache hit: Pikachu` sin realizar ninguna petición HTTP.
 
 <details>
 <summary>💡 Ver solución</summary>
 
 ```typescript
 class PokemonService {
-  private cache: Cache<string | number, Pokemon>;
+  private cache: Cache<string, Promise<Pokemon>>;
 
   constructor() {
     this.cache = new Cache();
   }
 
+  private normalizeKey(identifier: string | number): string {
+    return String(identifier).trim().toLowerCase();
+  }
+
   async getPokemon(identifier: string | number): Promise<Pokemon> {
-    // Primer paso: comprobar si ya tenemos el Pokémon en cache
-    // has() retorna true/false sin obtener el valor aún
-    if (this.cache.has(identifier)) {
-      console.log(`✅ Cache hit: ${identifier}`); // Evitamos una petición a la API
-      return this.cache.get(identifier)!; // El ! dice: "sé que existe, confía en mí"
+    const key = this.normalizeKey(identifier);
+    const cached = this.cache.get(key);
+
+    if (cached) {
+      console.log(`✅ Cache hit: ${identifier}`);
+      return cached;
     }
 
-    // Segundo paso: si no está en cache, traerlo de la API
     console.log(`🌐 Fetching: ${identifier}`);
-    const pokemon = await fetchPokemon(identifier); // Hace petición HTTP
-    
-    // Tercer paso: guardar en cache para futuros accesos
-    this.cache.set(identifier, pokemon);
-    
-    return pokemon;
+    const requestPromise = fetchPokemon(key)
+      .then((pokemon) => {
+        this.cache.set(String(pokemon.id), requestPromise);
+        this.cache.set(pokemon.name.toLowerCase(), requestPromise);
+        return pokemon;
+      })
+      .catch((error) => {
+        this.cache.delete(key);
+        throw error;
+      });
+
+    this.cache.set(key, requestPromise);
+    return requestPromise;
   }
 
   async getBatch(identifiers: (string | number)[]): Promise<Pokemon[]> {
-    // Crear un array de promesas llamando getPokemon para cada uno
-    // Cada llamada verificará el cache automáticamente
-    const promises = identifiers.map(id => this.getPokemon(id));
-    
-    // Promise.all() espera a que TODOS se resuelvan en paralelo
-    // Esto es importante para el rendimiento
-    return await Promise.all(promises);
+    return Promise.all(identifiers.map((id) => this.getPokemon(id)));
+  }
+
+  async getBatchResilient(identifiers: (string | number)[]): Promise<Pokemon[]> {
+    const results = await Promise.allSettled(
+      identifiers.map((id) => this.getPokemon(id))
+    );
+
+    const validPokemon: Pokemon[] = [];
+
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') {
+        validPokemon.push(result.value);
+      } else {
+        const reason =
+          result.reason instanceof Error
+            ? result.reason.message
+            : String(result.reason);
+        console.warn(`⚠️ Omitiendo "${identifiers[index]}": ${reason}`);
+      }
+    });
+
+    return validPokemon;
   }
 
   clearCache(): void {
     this.cache.clear();
   }
+
+  getCacheSize(): number {
+    return this.cache.size();
+  }
+
+  getCacheStats(): CacheStats {
+    return this.cache.getStats();
+  }
 }
-
-// Ejemplo de uso:
-const service = new PokemonService();
-
-// Primera vez: hace fetch (lento)
-const pika1 = await service.getPokemon(25); // 🌐 Fetching: 25
-
-// Segunda vez: obtiene del cache (rápido)
-const pika2 = await service.getPokemon(25); // ✅ Cache hit: 25
-
-// Cargar múltiples en paralelo (el cache ayuda si hay repetidos)
-const batch = await service.getBatch([1, 25, 1, 4, 25]); // Solo 3 requests reales
 ```
 </details>
 
 ### Paso 4.2: Sistema de batallas
 
-**EJERCICIO 9:** Implementa un simulador de batallas:
+**EJERCICIO 9:** Implementa `BattleSimulator` utilizando el `Comparator<Pokemon>` de la Parte 3 para decidir qué Pokémon ataca primero según su velocidad (`speed`).
+
+> [!IMPORTANT]
+> Asegúrate de actualizar el **HP** *Hit Points* real de cada combatiente dentro del bucle de turnos. Un error clásico consiste en copiar los valores de `hp` en variables primitivas separadas y olvidarse de cuál pertenece a cada Pokémon al determinar el ganador.
 
 ```typescript
 interface BattleResult {
@@ -495,16 +562,29 @@ interface BattleResult {
 }
 
 class BattleSimulator {
-  // TODO: Implementar método de batalla simple
+  private speedComparator: Comparator<Pokemon>;
+
+  constructor() {
+    this.speedComparator = new Comparator<Pokemon>(
+      comparePokemonByStat('speed')
+    );
+  }
+
   battle(p1: Pokemon, p2: Pokemon): BattleResult {
-    // Algoritmo simple:
-    // 1. El más rápido ataca primero
-    // 2. Daño = (attack del atacante - defense del defensor) * 0.5
-    // 3. Restar daño del HP
-    // 4. Repetir hasta que un HP <= 0
+    // TODO: Implementar batalla por turnos:
+    // 1. Usar this.speedComparator.max(p1, p2) para elegir quién ataca primero
+    // 2. Mantener objetos locales { pokemon, hp } para attacker y defender
+    // 3. En cada turno (hasta maxRounds = 50):
+    //    - daño = Math.max(1, (attacker.pokemon.attack - defender.pokemon.defense) * 0.5)
+    //    - restar daño a defender.hp e incrementar rounds
+    //    - si defender.hp <= 0, detener el bucle
+    //    - intercambiar attacker y defender
+    // 4. Al terminar, el ganador es quien conserve mayor hp restante
   }
 }
 ```
+
+**Caso de prueba esperado:** en una batalla entre Bulbasaur (`id: 1`) y Charizard (`id: 6`), Charizard debe vencer rápidamente gracias a su mayor velocidad, ataque y HP.
 
 <details>
 <summary>💡 Ver solución</summary>
@@ -518,40 +598,49 @@ interface BattleResult {
 }
 
 class BattleSimulator {
+  private speedComparator: Comparator<Pokemon>;
+
+  constructor() {
+    this.speedComparator = new Comparator<Pokemon>(
+      comparePokemonByStat('speed')
+    );
+  }
+
   battle(p1: Pokemon, p2: Pokemon): BattleResult {
-    let hp1 = p1.hp;
-    let hp2 = p2.hp;
     let rounds = 0;
     const maxRounds = 50; // Evitar batallas infinitas
 
-    // Determinar quién ataca primero
-    let attacker = p1.speed >= p2.speed ? p1 : p2;
-    let defender = attacker === p1 ? p2 : p1;
-    let attackerHP = attacker === p1 ? hp1 : hp2;
-    let defenderHP = attacker === p1 ? hp2 : hp1;
+    const first = this.speedComparator.max(p1, p2);
+    const second = first === p1 ? p2 : p1;
 
-    while (attackerHP > 0 && defenderHP > 0 && rounds < maxRounds) {
-      // Calcular daño
-      const damage = Math.max( // Max evita que el daño sea menor a 1
+    let attacker = { pokemon: first, hp: first.hp };
+    let defender = { pokemon: second, hp: second.hp };
+
+    while (attacker.hp > 0 && defender.hp > 0 && rounds < maxRounds) {
+      const damage = Math.max(
         1,
-        (attacker.attack - defender.defense) * 0.5
+        (attacker.pokemon.attack - defender.pokemon.defense) * 0.5
       );
-      defenderHP -= damage;
+      defender.hp -= damage;
       rounds++;
 
-      // Intercambiar roles
+      if (defender.hp <= 0) {
+        break;
+      }
+
       [attacker, defender] = [defender, attacker];
-      [attackerHP, defenderHP] = [defenderHP, attackerHP];
     }
 
-    const winner = hp1 > 0 ? p1 : p2;
-    const loser = hp1 > 0 ? p2 : p1;
+    const winner =
+      attacker.hp >= defender.hp ? attacker.pokemon : defender.pokemon;
+    const loser =
+      winner === attacker.pokemon ? defender.pokemon : attacker.pokemon;
 
     return {
       winner,
       loser,
       rounds,
-      summary: `${winner.name} venció a ${loser.name} en ${rounds} rondas!`
+      summary: `${winner.name} venció a ${loser.name} en ${rounds} rondas!`,
     };
   }
 }
@@ -560,21 +649,29 @@ class BattleSimulator {
 
 ### Paso 4.3: Torneo completo
 
-**EJERCICIO 10 (Desafío Final):** Crea un sistema de torneo:
+**EJERCICIO 10 (Desafío Final):** Implementa la clase `Tournament` integrando la carga concurrente y resiliente de `PokemonService`, la ordenación mediante `Comparator<Pokemon>` para mostrar un ranking previo por ataque, y las rondas eliminatorias hasta coronar al campeón:
 
 ```typescript
 class Tournament {
-  constructor(
-    private service: PokemonService,
-    private simulator: BattleSimulator
-  ) {}
+  private service: PokemonService;
+  private simulator: BattleSimulator;
+  private attackComparator: Comparator<Pokemon>;
 
-  async runTournament(pokemonIds: number[]): Promise<Pokemon> {
+  constructor(service: PokemonService, simulator: BattleSimulator) {
+    this.service = service;
+    this.simulator = simulator;
+    this.attackComparator = new Comparator<Pokemon>(
+      comparePokemonByStat('attack')
+    );
+  }
+
+  async runTournament(pokemonIds: (string | number)[]): Promise<Pokemon> {
     // TODO:
-    // 1. Obtener todos los Pokémon (async)
-    // 2. Hacer batallas eliminatorias
-    // 3. El ganador de cada batalla avanza
-    // 4. Repetir hasta tener un campeón
+    // 1. Obtener competidores con this.service.getBatchResilient(pokemonIds)
+    // 2. Validar que competitors.length > 0; si no, lanzar un Error
+    // 3. Mostrar un ranking previo ordenado por ataque usando this.attackComparator.sort()
+    // 4. Ejecutar rondas eliminatorias emparejando de dos en dos (si es impar, el último pasa directo)
+    // 5. Retornar al campeón
   }
 }
 ```
@@ -584,17 +681,34 @@ class Tournament {
 
 ```typescript
 class Tournament {
-  constructor(
-    private service: PokemonService,
-    private simulator: BattleSimulator
-  ) {}
+  private service: PokemonService;
+  private simulator: BattleSimulator;
+  private attackComparator: Comparator<Pokemon>;
 
-  async runTournament(pokemonIds: number[]): Promise<Pokemon> {
-    console.log('🏆 ¡Iniciando torneo!');
-    
-    // Obtener todos los Pokémon
-    let competitors = await this.service.getBatch(pokemonIds);
-    console.log(`📋 ${competitors.length} competidores registrados`);
+  constructor(service: PokemonService, simulator: BattleSimulator) {
+    this.service = service;
+    this.simulator = simulator;
+    this.attackComparator = new Comparator<Pokemon>(
+      comparePokemonByStat('attack')
+    );
+  }
+
+  async runTournament(pokemonIds: (string | number)[]): Promise<Pokemon> {
+    console.log('🏆 Iniciando torneo...');
+
+    let competitors = await this.service.getBatchResilient(pokemonIds);
+
+    if (competitors.length === 0) {
+      throw new Error('No hay competidores válidos para iniciar el torneo.');
+    }
+
+    console.log(`📋 ${competitors.length} competidores registrados\n`);
+
+    const rankedByAttack = this.attackComparator.sort(competitors).reverse();
+    console.log('📊 Ranking previo por ataque:');
+    rankedByAttack.forEach((p, idx) => {
+      console.log(`  ${idx + 1}. ${p.name} (ATK: ${p.attack}, HP: ${p.hp}, SPD: ${p.speed})`);
+    });
 
     let round = 1;
 
@@ -602,19 +716,17 @@ class Tournament {
       console.log(`\n⚔️ RONDA ${round}`);
       const nextRound: Pokemon[] = [];
 
-      // Emparejar competidores
       for (let i = 0; i < competitors.length; i += 2) {
         if (i + 1 < competitors.length) {
           const p1 = competitors[i];
           const p2 = competitors[i + 1];
-          
+
           console.log(`  ${p1.name} vs ${p2.name}`);
           const result = this.simulator.battle(p1, p2);
           console.log(`    ✅ ${result.summary}`);
-          
+
           nextRound.push(result.winner);
         } else {
-          // Número impar, pasa automáticamente
           console.log(`  ${competitors[i].name} pasa automáticamente`);
           nextRound.push(competitors[i]);
         }
@@ -634,27 +746,72 @@ class Tournament {
 
 ---
 
-## ✅ Parte 5: Prueba el Sistema Completo
+## ✅ Parte 5: Experimentos Medidos y Prueba Completa
 
-### Código principal para ejecutar:
+Ejecuta el bloque `main()` completo para medir con `console.time()` las diferencias reales entre ejecución secuencial, ejecución concurrente, deduplicación en vuelo y caché caliente:
 
 ```typescript
 async function main() {
-  const service = new PokemonService();
-  const simulator = new BattleSimulator();
-  const tournament = new Tournament(service, simulator);
-
   try {
-    // IDs de Pokémon famosos de la primera generación
-    const pokemonIds = [1, 4, 7, 25, 6, 9, 94, 130]; 
-    // Bulbasaur, Charmander, Squirtle, Pikachu, Charizard, Blastoise, Gengar, Gyarados
+    // Experimento 1: Secuencial vs. Concurrente
+    console.log('=== EXPERIMENTO 1: SECUENCIAL VS. CONCURRENTE ===');
+    const sampleIds = [1, 4, 7, 25];
 
-    const champion = await tournament.runTournament(pokemonIds);
-    
-    console.log('\n📊 Estadísticas del campeón:');
-    console.log(champion);
+    console.time('Carga secuencial');
+    for (const id of sampleIds) {
+      await fetchPokemon(id);
+    }
+    console.timeEnd('Carga secuencial');
+
+    console.time('Carga concurrente');
+    await fetchMultiplePokemon(sampleIds);
+    console.timeEnd('Carga concurrente');
+
+    // Experimento 2: Deduplicación concurrente y normalización de claves en caché
+    console.log('\n=== EXPERIMENTO 2: DEDUPLICACIÓN Y CACHÉ ===');
+    const service = new PokemonService();
+
+    // [1, 25, 1, 4, 25] debe generar exactamente 3 fetches y 2 cache hits
+    await service.getBatch([1, 25, 1, 4, 25]);
+    // Como 25 ya fue resuelto, 'Pikachu' también debe dar cache hit
+    await service.getPokemon('Pikachu');
+    console.log('Estadísticas tras Experimento 2:', service.getCacheStats());
+
+    // Experimento 3: Torneo completo resiliente (con un ID inválido incluido)
+    console.log('\n=== EXPERIMENTO 3: TORNEO 1 (CACHÉ PARCIAL) ===');
+    const simulator = new BattleSimulator();
+    const tournament = new Tournament(service, simulator);
+
+    const pokemonIdsWithInvalid: (string | number)[] = [
+      1,
+      4,
+      7,
+      25,
+      'no-existe-99999',
+      6,
+      9,
+      94,
+      130,
+    ];
+
+    console.time('Torneo 1 (caché fría/parcial)');
+    const champion1 = await tournament.runTournament(pokemonIdsWithInvalid);
+    console.timeEnd('Torneo 1 (caché fría/parcial)');
+
+    console.log('\n📊 Estadísticas del campeón:', champion1);
+    console.log('Estadísticas de caché tras Torneo 1:', service.getCacheStats());
+
+    // Experimento 4: Segundo torneo con caché caliente
+    console.log('\n=== EXPERIMENTO 4: TORNEO 2 (CACHÉ CALIENTE) ===');
+    const validIds: (string | number)[] = [1, 4, 7, 25, 6, 9, 94, 130];
+
+    console.time('Torneo 2 (caché caliente)');
+    await tournament.runTournament(validIds);
+    console.timeEnd('Torneo 2 (caché caliente)');
+
+    console.log('Estadísticas finales de caché:', service.getCacheStats());
   } catch (error) {
-    console.error('Error en el torneo:', error);
+    console.error('Error en la ejecución:', error);
   }
 }
 
@@ -663,19 +820,51 @@ main();
 
 ---
 
-## Preguntas de Reflexión
+## 🌟 Desafíos Opcionales (Bonus)
 
-1. **¿Qué pasaría si hicieras las peticiones de forma secuencial en lugar de paralela?**
-   - Pista: Calcula el tiempo con 8 Pokémon si cada petición tarda 500ms
+### Bonus 1: Timeout limpio sin fuga de temporizador (`Promise.race`)
 
-2. **¿Por qué es importante el cache en este sistema?**
-   - Pista: ¿Qué pasa si llamas dos veces a `getPokemon(25)`?
+Cuando implementas un *timeout* con `Promise.race()`, si la promesa principal responde antes del tiempo límite, el `setTimeout` sigue activo en memoria hasta expirar (en Node.js puede mantener el proceso abierto innecesariamente). Límpialo siempre en `.finally()`:
 
-3. **¿Cómo mejorarías el algoritmo de batalla para que sea más realista?**
-   - Considera: tipos de Pokémon, movimientos especiales, críticos
+```typescript
+function fetchWithTimeout<T>(
+  promise: Promise<T>,
+  timeout: number = 5000
+): Promise<T> {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
 
-4. **¿Qué ventajas tiene usar genéricos en el Comparator y el Cache?**
-   - Intenta usar el Cache para guardar otra cosa que no sean Pokémon
+  const timeoutPromise = new Promise<T>((_, reject) => {
+    timerId = setTimeout(() => {
+      reject(new Error(`Timeout después de ${timeout}ms`));
+    }, timeout);
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+    }
+  });
+}
+```
+
+> [!TIP]
+> Aunque `Promise.race()` rechaza la promesa al cumplirse el tiempo límite, no cancela la petición de red subyacente. En código moderno con `fetch()`, puedes usar `fetch(url, { signal: AbortSignal.timeout(3000) })` para abortar realmente la conexión HTTP.
+
+### Bonus 2: Torneo aleatorio de la primera generación
+
+Consulta `https://pokeapi.co/api/v2/pokemon?limit=151` para obtener la lista de los 151 Pokémon originales (`results: Array<{ name: string; url: string }>`), selecciona 8 nombres al azar sin repetir y pásalos directamente a `tournament.runTournament(nombresAleatorios)`.
+
+### Bonus 3: Reintentos y ventajas de tipo
+
+1. Envuelve las llamadas HTTP en una función `fetchWithRetry` con espera exponencial (*exponential backoff*), tal como se estudió en la Unidad VI.
+2. Agrega una tabla de multiplicadores por tipo (`fire` vs `grass`, `water` vs `fire`, etc.) dentro de `BattleSimulator` para que las batallas no dependan únicamente de estadísticas base.
 
 ---
 
+## Preguntas de Reflexión
+
+1. **Tiempos medidos:** según los resultados de tu Experimento 1 (`console.time`), ¿cuánto más rápida fue la carga concurrente frente a la secuencial? Recuerda que JavaScript sigue siendo monohilo: ¿por qué mejora el tiempo total en tareas **I/O-bound**?
+2. **Deduplicación en vuelo:** ¿por qué `getBatch([1, 25, 1, 4, 25])` habría ejecutado 5 peticiones reales si hubiéramos guardado el objeto `Pokemon` en caché después del `await` en lugar de guardar la `Promise<Pokemon>` antes de esperar?
+3. **`Promise.all()` vs. `Promise.allSettled()`:** ¿en qué situaciones de negocio conviene abortar todo el lote (`Promise.all`) y en cuáles conviene continuar descartando los elementos fallidos (`Promise.allSettled`)?
+4. **Reutilización con genéricos:** ¿qué ventaja aporta haber diseñado `Comparator<T>` y `Cache<K, V>` como clases genéricas independientes del modelo `Pokemon`?
+5. **Realismo en el simulador:** ¿qué mejoras introducirías en `BattleSimulator` (por ejemplo: ataques especiales, golpes críticos, tabla de tipos o sembrado del torneo ordenado por estadísticas)?

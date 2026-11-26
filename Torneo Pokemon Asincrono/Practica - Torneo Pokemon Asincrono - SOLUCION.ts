@@ -1,17 +1,14 @@
 // PRÁCTICA: TORNEO POKÉMON ASÍNCRONO
 // SOLUCIÓN COMPLETA
 
-// PARTE 1: TIPOS Y INTERFACES
+// PARTE 1: TIPOS E INTERFACES
+// ------
 
-// Tipos para la respuesta de la API
-
-namespace PokemonTorneoAsync {
-
+// Subconjunto de campos utilizados de la respuesta de PokeAPI
+// (la API devuelve campos adicionales como height, weight y sprites)
 interface PokemonAPIResponse {
   id: number;
   name: string;
-  height: number;
-  weight: number;
   stats: Array<{
     base_stat: number;
     stat: {
@@ -23,9 +20,6 @@ interface PokemonAPIResponse {
       name: string;
     };
   }>;
-  sprites: {
-    front_default: string;
-  };
 }
 
 // Nuestro modelo simplificado
@@ -39,6 +33,8 @@ interface Pokemon {
   types: string[];
 }
 
+type PokemonStat = keyof Pick<Pokemon, 'hp' | 'attack' | 'defense' | 'speed'>;
+
 // Resultado de batalla
 interface BattleResult {
   winner: Pokemon;
@@ -47,12 +43,20 @@ interface BattleResult {
   summary: string;
 }
 
+// Métricas de rendimiento del caché
+interface CacheStats {
+  hits: number;
+  misses: number;
+  size: number;
+  hitRate: string;
+}
+
 // PARTE 1: TRANSFORMACIÓN DE DATOS
 // ------
 
 function transformPokemon(data: PokemonAPIResponse): Pokemon {
   const getStat = (statName: string): number => {
-    const stat = data.stats.find(s => s.stat.name === statName);
+    const stat = data.stats.find((s) => s.stat.name === statName);
     return stat ? stat.base_stat : 0;
   };
 
@@ -63,7 +67,7 @@ function transformPokemon(data: PokemonAPIResponse): Pokemon {
     attack: getStat('attack'),
     defense: getStat('defense'),
     speed: getStat('speed'),
-    types: data.types.map(t => t.type.name)
+    types: data.types.map((t) => t.type.name),
   };
 }
 
@@ -72,17 +76,18 @@ function transformPokemon(data: PokemonAPIResponse): Pokemon {
 
 async function fetchPokemon(identifier: string | number): Promise<Pokemon> {
   try {
-    const url = `https://pokeapi.co/api/v2/pokemon/${identifier}`;
-    const response: Response = await fetch(url);
-    
+    const normalized = String(identifier).trim().toLowerCase();
+    const url = `https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(normalized)}`;
+    const response = await fetch(url);
+
     if (!response.ok) {
-      throw new Error(`Pokémon no encontrado: ${identifier}`);
+      throw new Error(`Pokémon no encontrado: ${identifier} (HTTP ${response.status})`);
     }
-    
-    const data: PokemonAPIResponse = await response.json();
+
+    const data = (await response.json()) as PokemonAPIResponse;
     return transformPokemon(data);
   } catch (error) {
-    console.error(`Error obteniendo Pokémon:`, error);
+    console.error(`Error obteniendo Pokémon (${identifier}):`, error);
     throw error;
   }
 }
@@ -90,32 +95,35 @@ async function fetchPokemon(identifier: string | number): Promise<Pokemon> {
 async function fetchMultiplePokemon(
   identifiers: (string | number)[]
 ): Promise<Pokemon[]> {
-  const promises = identifiers.map(id => fetchPokemon(id));
-  return await Promise.all(promises);
+  return Promise.all(identifiers.map((id) => fetchPokemon(id)));
 }
 
-function fetchWithTimeout<T>(
-  promise: Promise<T>,
-  timeout: number = 5000
-): Promise<T> {
-  const timeoutPromise = new Promise<T>((_, reject) => {
-    setTimeout(() => {
-      reject(new Error(`Timeout después de ${timeout}ms`));
-    }, timeout);
+async function fetchMultiplePokemonResilient(
+  identifiers: (string | number)[]
+): Promise<Pokemon[]> {
+  const results = await Promise.allSettled(
+    identifiers.map((id) => fetchPokemon(id))
+  );
+
+  const validPokemon: Pokemon[] = [];
+
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      validPokemon.push(result.value);
+    } else {
+      const reason =
+        result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason);
+      console.warn(`⚠️ No se pudo cargar "${identifiers[index]}": ${reason}`);
+    }
   });
-  
-  return Promise.race([promise, timeoutPromise]);
-}
 
-async function fetchPokemonWithTimeout(
-  identifier: string | number
-): Promise<Pokemon> {
-  return fetchWithTimeout(fetchPokemon(identifier), 3000);
+  return validPokemon;
 }
 
 // PARTE 3: PROGRAMACIÓN GENÉRICA
 // ------
-
 
 // Clase Comparador Genérico
 class Comparator<T> {
@@ -145,23 +153,30 @@ function getProperty<T, K extends keyof T>(obj: T, key: K): T[K] {
 
 // Función para comparar Pokémon por estadística
 function comparePokemonByStat(
-  stat: keyof Pick<Pokemon, 'hp' | 'attack' | 'defense' | 'speed'>
+  stat: PokemonStat
 ): (a: Pokemon, b: Pokemon) => number {
   return (a: Pokemon, b: Pokemon) => {
     return getProperty(a, stat) - getProperty(b, stat);
   };
 }
 
-// Cache Genérico
+// Caché Genérico con métricas de aciertos y fallos
 class Cache<K, V> {
   private cache: Map<K, V>;
+  private hits: number = 0;
+  private misses: number = 0;
 
   constructor() {
     this.cache = new Map();
   }
 
   get(key: K): V | undefined {
-    return this.cache.get(key);
+    if (this.cache.has(key)) {
+      this.hits++;
+      return this.cache.get(key);
+    }
+    this.misses++;
+    return undefined;
   }
 
   set(key: K, value: V): void {
@@ -172,43 +187,101 @@ class Cache<K, V> {
     return this.cache.has(key);
   }
 
+  delete(key: K): boolean {
+    return this.cache.delete(key);
+  }
+
   clear(): void {
     this.cache.clear();
+    this.hits = 0;
+    this.misses = 0;
   }
 
   size(): number {
     return this.cache.size;
+  }
+
+  getStats(): CacheStats {
+    const total = this.hits + this.misses;
+    const hitRate =
+      total === 0 ? '0.0%' : `${((this.hits / total) * 100).toFixed(1)}%`;
+
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      size: this.cache.size,
+      hitRate,
+    };
   }
 }
 
 // PARTE 4: SERVICIOS Y SIMULACIÓN
 // ------
 
-// Servicio Pokémon con Cache
+// Servicio Pokémon con caché de promesas en vuelo (evita peticiones duplicadas en paralelo)
 class PokemonService {
-  private cache: Cache<string | number, Pokemon>;
+  private cache: Cache<string, Promise<Pokemon>>;
 
   constructor() {
     this.cache = new Cache();
   }
 
+  private normalizeKey(identifier: string | number): string {
+    return String(identifier).trim().toLowerCase();
+  }
+
   async getPokemon(identifier: string | number): Promise<Pokemon> {
-    // Verificar cache
-    if (this.cache.has(identifier)) {
+    const key = this.normalizeKey(identifier);
+    const cached = this.cache.get(key);
+
+    if (cached) {
       console.log(`✅ Cache hit: ${identifier}`);
-      return this.cache.get(identifier)!;
+      return cached;
     }
 
-    // Fetch y guardar en cache
     console.log(`🌐 Fetching: ${identifier}`);
-    const pokemon = await fetchPokemon(identifier);
-    this.cache.set(identifier, pokemon);
-    return pokemon;
+    const requestPromise = fetchPokemon(key)
+      .then((pokemon) => {
+        // Indexamos también por ID numérico y nombre canónico
+        this.cache.set(String(pokemon.id), requestPromise);
+        this.cache.set(pokemon.name.toLowerCase(), requestPromise);
+        return pokemon;
+      })
+      .catch((error) => {
+        // Si la petición falla, eliminamos la entrada para permitir reintentos
+        this.cache.delete(key);
+        throw error;
+      });
+
+    // Guardamos la promesa de inmediato antes de resolver para deduplicar llamadas concurrentes
+    this.cache.set(key, requestPromise);
+    return requestPromise;
   }
 
   async getBatch(identifiers: (string | number)[]): Promise<Pokemon[]> {
-    const promises = identifiers.map(id => this.getPokemon(id));
-    return await Promise.all(promises);
+    return Promise.all(identifiers.map((id) => this.getPokemon(id)));
+  }
+
+  async getBatchResilient(identifiers: (string | number)[]): Promise<Pokemon[]> {
+    const results = await Promise.allSettled(
+      identifiers.map((id) => this.getPokemon(id))
+    );
+
+    const validPokemon: Pokemon[] = [];
+
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') {
+        validPokemon.push(result.value);
+      } else {
+        const reason =
+          result.reason instanceof Error
+            ? result.reason.message
+            : String(result.reason);
+        console.warn(`⚠️ Omitiendo "${identifiers[index]}": ${reason}`);
+      }
+    });
+
+    return validPokemon;
   }
 
   clearCache(): void {
@@ -218,44 +291,59 @@ class PokemonService {
   getCacheSize(): number {
     return this.cache.size();
   }
+
+  getCacheStats(): CacheStats {
+    return this.cache.getStats();
+  }
 }
 
 // Simulador de Batallas
 class BattleSimulator {
+  private speedComparator: Comparator<Pokemon>;
+
+  constructor() {
+    this.speedComparator = new Comparator<Pokemon>(
+      comparePokemonByStat('speed')
+    );
+  }
+
   battle(p1: Pokemon, p2: Pokemon): BattleResult {
-    let hp1 = p1.hp;
-    let hp2 = p2.hp;
     let rounds = 0;
     const maxRounds = 50; // Evitar batallas infinitas
 
-    // Determinar quién ataca primero
-    let attacker = p1.speed >= p2.speed ? p1 : p2;
-    let defender = attacker === p1 ? p2 : p1;
-    let attackerHP = attacker === p1 ? hp1 : hp2;
-    let defenderHP = attacker === p1 ? hp2 : hp1;
+    // Determinar quién ataca primero usando Comparator
+    const first = this.speedComparator.max(p1, p2);
+    const second = first === p1 ? p2 : p1;
 
-    while (attackerHP > 0 && defenderHP > 0 && rounds < maxRounds) {
-      // Calcular daño
+    let attacker = { pokemon: first, hp: first.hp };
+    let defender = { pokemon: second, hp: second.hp };
+
+    while (attacker.hp > 0 && defender.hp > 0 && rounds < maxRounds) {
       const damage = Math.max(
         1,
-        (attacker.attack - defender.defense) * 0.5
+        (attacker.pokemon.attack - defender.pokemon.defense) * 0.5
       );
-      defenderHP -= damage;
+      defender.hp -= damage;
       rounds++;
 
-      // Intercambiar roles
+      if (defender.hp <= 0) {
+        break;
+      }
+
+      // Intercambiar roles para el siguiente turno
       [attacker, defender] = [defender, attacker];
-      [attackerHP, defenderHP] = [defenderHP, attackerHP];
     }
 
-    const winner = hp1 > 0 ? p1 : p2;
-    const loser = hp1 > 0 ? p2 : p1;
+    const winner =
+      attacker.hp >= defender.hp ? attacker.pokemon : defender.pokemon;
+    const loser =
+      winner === attacker.pokemon ? defender.pokemon : attacker.pokemon;
 
     return {
       winner,
       loser,
       rounds,
-      summary: `${winner.name} venció a ${loser.name} en ${rounds} rondas!`
+      summary: `${winner.name} venció a ${loser.name} en ${rounds} rondas!`,
     };
   }
 }
@@ -264,30 +352,41 @@ class BattleSimulator {
 // ------
 
 class Tournament {
-  constructor(
-    private service: PokemonService,
-    private simulator: BattleSimulator
-  ) {}
+  private service: PokemonService;
+  private simulator: BattleSimulator;
+  private attackComparator: Comparator<Pokemon>;
 
-  async runTournament(pokemonIds: number[]): Promise<Pokemon> {
-  console.log('Iniciando torneo...');
-    
-    // Obtener todos los Pokémon
-    // let competitors = await this.service.getBatch(pokemonIds);
+  constructor(service: PokemonService, simulator: BattleSimulator) {
+    this.service = service;
+    this.simulator = simulator;
+    this.attackComparator = new Comparator<Pokemon>(
+      comparePokemonByStat('attack')
+    );
+  }
 
-    // En vez de obtener todos de una vez, los obtenemos uno por uno para aprovechar la cache
-    let competitors: Pokemon[] = [];
-    for (const id of pokemonIds) {
-      const pokemon = await this.service.getPokemon(id);
-      competitors.push(pokemon);
+  async runTournament(pokemonIds: (string | number)[]): Promise<Pokemon> {
+    console.log('🏆 Iniciando torneo...');
+
+    // Carga concurrente y resiliente mediante PokemonService
+    let competitors = await this.service.getBatchResilient(pokemonIds);
+
+    if (competitors.length === 0) {
+      throw new Error('No hay competidores válidos para iniciar el torneo.');
     }
 
-  console.log(`${competitors.length} competidores registrados\n`);
+    console.log(`📋 ${competitors.length} competidores registrados\n`);
+
+    // Mostrar ranking previo por ataque usando Comparator.sort() sin mutar el orden del cuadro
+    const rankedByAttack = this.attackComparator.sort(competitors).reverse();
+    console.log('📊 Ranking previo por ataque:');
+    rankedByAttack.forEach((p, idx) => {
+      console.log(`  ${idx + 1}. ${p.name} (ATK: ${p.attack}, HP: ${p.hp}, SPD: ${p.speed})`);
+    });
 
     let round = 1;
 
     while (competitors.length > 1) {
-  console.log(`RONDA ${round}`);
+      console.log(`\n⚔️ RONDA ${round}`);
       const nextRound: Pokemon[] = [];
 
       // Emparejar competidores
@@ -295,14 +394,14 @@ class Tournament {
         if (i + 1 < competitors.length) {
           const p1 = competitors[i];
           const p2 = competitors[i + 1];
-          
+
           console.log(`  ${p1.name} vs ${p2.name}`);
           const result = this.simulator.battle(p1, p2);
-          console.log(`    ${result.summary}`);
-          
+          console.log(`    ✅ ${result.summary}`);
+
           nextRound.push(result.winner);
         } else {
-          // Número impar, pasa automáticamente
+          // Número impar: pasa automáticamente a la siguiente ronda
           console.log(`  ${competitors[i].name} pasa automáticamente`);
           nextRound.push(competitors[i]);
         }
@@ -310,105 +409,107 @@ class Tournament {
 
       competitors = nextRound;
       round++;
-      console.log();
     }
 
     const champion = competitors[0];
-  console.log(`¡${champion.name} es el CAMPEÓN!`);
+    console.log(`\n🎉 ¡${champion.name} es el CAMPEÓN!`);
     return champion;
   }
 }
 
-// MAIN
+// BONUS: TIMEOUT LIMPIO SIN FUGA DE TEMPORIZADOR
+// ------
+
+function fetchWithTimeout<T>(
+  promise: Promise<T>,
+  timeout: number = 5000
+): Promise<T> {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
+
+  const timeoutPromise = new Promise<T>((_, reject) => {
+    timerId = setTimeout(() => {
+      reject(new Error(`Timeout después de ${timeout}ms`));
+    }, timeout);
+  });
+
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timerId !== undefined) {
+      clearTimeout(timerId);
+    }
+  });
+}
+
+// MAIN: EXPERIMENTOS Y PRUEBA COMPLETA
 // ------
 
 async function main() {
-  const service = new PokemonService();
-  const simulator = new BattleSimulator();
-  const tournament = new Tournament(service, simulator);
-
   try {
-    // IDs de Pokémon famosos de la primera generación
-    const pokemonIds = [1, 4, 7, 25, 6, 9, 94, 130]; 
-    // Bulbasaur, Charmander, Squirtle, Pikachu, Charizard, Blastoise, Gengar, Gyarados
+    // Experimento 1: Secuencial vs. Concurrente
+    console.log('=== EXPERIMENTO 1: SECUENCIAL VS. CONCURRENTE ===');
+    const sampleIds = [1, 4, 7, 25];
 
-    const champion = await tournament.runTournament(pokemonIds);
-    
-  console.log('\nEstadísticas del campeón:');
-    console.log(champion);
-  console.log(`\nTotal de Pokémon en cache: ${service.getCacheSize()}`);
+    console.time('Carga secuencial');
+    for (const id of sampleIds) {
+      await fetchPokemon(id);
+    }
+    console.timeEnd('Carga secuencial');
+
+    console.time('Carga concurrente');
+    await fetchMultiplePokemon(sampleIds);
+    console.timeEnd('Carga concurrente');
+
+    // Experimento 2: Deduplicación concurrente y normalización de claves en caché
+    console.log('\n=== EXPERIMENTO 2: DEDUPLICACIÓN Y CACHÉ ===');
+    const service = new PokemonService();
+
+    // [1, 25, 1, 4, 25] debe generar exactamente 3 fetches y 2 cache hits
+    await service.getBatch([1, 25, 1, 4, 25]);
+    // Como 25 ya fue resuelto, 'Pikachu' también debe dar cache hit
+    await service.getPokemon('Pikachu');
+    console.log('Estadísticas tras Experimento 2:', service.getCacheStats());
+
+    // Experimento 3: Torneo completo resiliente (con un ID inválido incluido)
+    console.log('\n=== EXPERIMENTO 3: TORNEO 1 (CACHÉ PARCIAL) ===');
+    const simulator = new BattleSimulator();
+    const tournament = new Tournament(service, simulator);
+
+    const pokemonIdsWithInvalid: (string | number)[] = [
+      1,
+      4,
+      7,
+      25,
+      'no-existe-99999',
+      6,
+      9,
+      94,
+      130,
+    ];
+
+    console.time('Torneo 1 (caché fría/parcial)');
+    const champion1 = await tournament.runTournament(pokemonIdsWithInvalid);
+    console.timeEnd('Torneo 1 (caché fría/parcial)');
+
+    console.log('\n📊 Estadísticas del campeón:', champion1);
+    console.log('Estadísticas de caché tras Torneo 1:', service.getCacheStats());
+
+    // Experimento 4: Segundo torneo con caché caliente
+    console.log('\n=== EXPERIMENTO 4: TORNEO 2 (CACHÉ CALIENTE) ===');
+    const validIds: (string | number)[] = [1, 4, 7, 25, 6, 9, 94, 130];
+
+    console.time('Torneo 2 (caché caliente)');
+    await tournament.runTournament(validIds);
+    console.timeEnd('Torneo 2 (caché caliente)');
+
+    console.log('Estadísticas finales de caché:', service.getCacheStats());
+
+    // Demostración breve del Bonus fetchWithTimeout (verifica limpieza del timer)
+    const fastPokemon = await fetchWithTimeout(fetchPokemon(150), 3000);
+    console.log(`\n🌟 Bonus fetchWithTimeout: ${fastPokemon.name} cargado a tiempo.`);
   } catch (error) {
-    console.error('Error en el torneo:', error);
+    console.error('Error en la ejecución:', error);
   }
 }
 
 main();
 
-
-
-
-
-
-
-
-
-
-
-// EJEMPLOS DE USO ADICIONALES
-
-// Ejemplo 1: Usar Comparator con números
-async function ejemploComparador() {
-  console.log('\nEJEMPLO: COMPARADOR CON NÚMEROS');
-  const numberComparator = new Comparator<number>((a, b) => a - b);
-  console.log('Max(5, 10):', numberComparator.max(5, 10)); // 10
-  console.log('Min(5, 10):', numberComparator.min(5, 10)); // 5
-  console.log('Sort([3, 1, 4, 1, 5]):', numberComparator.sort([3, 1, 4, 1, 5])); // [1, 1, 3, 4, 5]
-}
-
-// Ejemplo 2: Usar Comparator con Pokémon
-async function ejemploComparadorPokemon() {
-  console.log('\nEJEMPLO: COMPARADOR CON POKÉMON');
-  
-  const service = new PokemonService();
-  const bulbasaur = await service.getPokemon(1);
-  const charizard = await service.getPokemon(6);
-  
-  const attackComparator = new Comparator<Pokemon>((a, b) => a.attack - b.attack);
-  const speedComparator = new Comparator<Pokemon>((a, b) => a.speed - b.speed);
-  
-  console.log('Pokémon con más ataque:', attackComparator.max(bulbasaur, charizard).name);
-  console.log('Pokémon más rápido:', speedComparator.max(bulbasaur, charizard).name);
-}
-
-// Ejemplo 3: Usar Cache con diferentes tipos
-async function ejemploCache() {
-  console.log('\nEJEMPLO: CACHE GENÉRICO');
-  
-  // Cache de números
-  const numberCache = new Cache<string, number>();
-  numberCache.set('pi', 3.14159);
-  numberCache.set('e', 2.71828);
-  console.log('Número Pi:', numberCache.get('pi'));
-  console.log('Tamaño del cache:', numberCache.size());
-  
-  // Cache de strings
-  const stringCache = new Cache<number, string>();
-  stringCache.set(1, 'Bulbasaur');
-  stringCache.set(4, 'Charmander');
-  console.log('Pokémon ID 1:', stringCache.get(1));
-}
-
-// Ejemplo 4: Torneo con pokémon personalizados
-async function ejemploTorneoPersonalizado() {
-  console.log('\nEJEMPLO: TORNEO PERSONALIZADO');
-  
-  const service = new PokemonService();
-  const simulator = new BattleSimulator();
-  const tournament = new Tournament(service, simulator);
-  
-  // Torneo solo con iniciales de Kanto
-  const iniciales = [1, 4, 7]; // Bulbasaur, Charmander, Squirtle
-  const champion = await tournament.runTournament(iniciales);
-  console.log(`\nCampeón de iniciales: ${champion.name}`);
-}
-}
+export {};
