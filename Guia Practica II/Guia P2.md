@@ -178,6 +178,69 @@ console.log(contenedor.filtrar(pares)); // Output: [8]
 
 ---
 
+#### Ejercicio 6: Ajuste por liquidación
+**Conceptos:** Genéricos con restricciones, preservación de tipos, inmutabilidad
+
+**Planteamiento:**
+Un depósito recibe lotes de distintos artículos. Todos tienen un `precio`, pero cada tipo tiene información propia:
+
+```typescript
+interface Articulo {
+  nombre: string;
+  precio: number;
+}
+
+interface Libro extends Articulo {
+  autor: string;
+}
+
+interface Remera extends Articulo {
+  talle: string;
+}
+```
+
+La empresa necesita descontar el 10 % del precio de todo el lote, sin perder la información específica de cada artículo. Además, el depósito quiere conservar una copia del lote original.
+
+Implementa la función `descontarLote`. Antes de escribir el cuerpo, define los parámetros de tipo y las restricciones necesarias para que cumpla los requisitos.
+
+**Requisitos:**
+1. No usar `any`.
+2. No modificar los objetos originales.
+3. Conservar todas las propiedades del tipo concreto, no solo las de `Articulo`.
+4. No permitir lotes que no tengan un `precio` numérico.
+
+**Casos de prueba:**
+```typescript
+const libros: Libro[] = [
+  { nombre: 'El nombre del viento', precio: 100, autor: 'Patrick Rothfuss' },
+];
+
+const remeras: Remera[] = [
+  { nombre: 'Remera negra', precio: 50, talle: 'M' },
+];
+
+const librosDescontados = descontarLote(libros);
+const remerasDescontadas = descontarLote(remeras);
+
+console.log(librosDescontados[0].autor); // 'Patrick Rothfuss'
+console.log(librosDescontados[0].precio); // 90
+console.log(remerasDescontadas[0].talle); // 'M'
+console.log(remerasDescontadas[0].precio); // 45
+console.log(libros[0].precio); // 100: el original no cambió
+console.log(remeras[0].precio); // 50
+
+// Deben producir un error de tipos si se descomentan:
+// descontarLote([{ nombre: 'Sin precio' }]);
+// descontarLote([{ nombre: 'Precio inválido', precio: '100' }]);
+```
+
+**Para discutir:**
+1. ¿Por qué `Articulo[]` como tipo de retorno no sería equivalente a `T[]`?
+2. ¿Qué ocurriría con los objetos originales si la función hiciera `articulo.precio *= 0.9`?
+3. Si reemplazáramos `Articulo` por `{ precio: number }` como restricción, la función aceptaría un objeto que solo tenga `precio`. ¿Es deseable para este inventario? ¿Qué diferencia hay entre lo que la implementación necesita y lo que el negocio quiere permitir?
+
+---
+
 ## PARTE II: EJERCICIOS TEÓRICOS
 
 ### Sección A: Selección Simple
