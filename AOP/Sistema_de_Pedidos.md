@@ -1,183 +1,201 @@
 # Ejercicio Práctico: Sistema de Pedidos
 
-Vas a refactorizar un sistema de pedidos siguiendo el enfoque AOP.
+Vas a refactorizar un sistema de pedidos aplicando el enfoque **AOP** *Aspect-Oriented Programming* por diseño (SOLID + Parameter Objects + Decorator), integrando ejecución asíncrona con `async`/`await`.
 
 ### Situación Inicial
 
 ```typescript
-//  Código problemático
+// Código problemático: mezcla lógica de negocio con aspectos transversales
 class OrderService {
   constructor(
     private orderRepo: IOrderRepository,
-    private emailService: IEmailService,
+    private authService: IAuthorizationService,
     private logger: ILogger
   ) {}
-  
-  createOrder(customerId: string, items: OrderItem[]): void {
-    this.logger.log("Creating order"); // Cross-cutting
-    
+
+  async createOrder(userId: string, customerId: string, items: OrderItem[]): Promise<void> {
+    if (!this.authService.canExecute(userId, "CreateOrder")) {
+      throw new Error("Unauthorized"); // Seguridad (REPETIDO)
+    }
+    this.logger.log("Creating order"); // Logging (REPETIDO)
+
     const order = new Order(customerId, items);
-    this.orderRepo.save(order);
-    
-    this.emailService.send(
-      order.customerId,
-      "Order Confirmation",
-      `Your order ${order.id} has been created`
-    ); // Cross-cutting
+    await this.orderRepo.save(order);
   }
-  
-  cancelOrder(orderId: string): void {
-    this.logger.log("Cancelling order"); // Cross-cutting (REPETIDO)
-    
-    const order = this.orderRepo.getById(orderId);
+
+  async cancelOrder(userId: string, orderId: string, reason: string): Promise<void> {
+    if (!this.authService.canExecute(userId, "CancelOrder")) {
+      throw new Error("Unauthorized"); // Seguridad (REPETIDO)
+    }
+    this.logger.log("Cancelling order"); // Logging (REPETIDO)
+
+    const order = await this.orderRepo.getById(orderId);
     order.status = "CANCELLED";
-    this.orderRepo.save(order);
-    
-    this.emailService.send(
-      order.customerId,
-      "Order Cancelled",
-      `Your order ${orderId} has been cancelled`
-    ); // Cross-cutting (REPETIDO)
+    order.cancellationReason = reason;
+    await this.orderRepo.save(order);
   }
-  
-  // ... más métodos con los mismos patterns repetidos
+
+  // ... más métodos con los mismos aspectos repetidos
 }
 ```
 
-### Parte 1: Definir Commands
+---
 
-Crea los **Parameter Objects** que representan las intenciones del negocio. Cada comando debe encapsular todos los datos necesarios para ejecutar una operación.
+### Parte 1: Definir Commands (Parameter Objects)
 
-> **Pista**: Piensa en cada operación como un "mensaje" que le envías al sistema.
+Crea los **Parameter Objects** que representan las intenciones del negocio (`CreateOrder`, `CancelOrder` y `ShipOrder`). Cada comando debe:
+- Tener propiedades `readonly`
+- Validar sus invariantes en el constructor (por ejemplo: `items` no vacío, `reason` con al menos 10 caracteres, `trackingNumber` no vacío)
+
+> **Pista**: Piensa en cada operación como un "mensaje" inmutable que envías al sistema.
 
 <details>
 <summary>💡 Ver solución</summary>
 
 ```typescript
-// Parameter Objects que representan intenciones
 class CreateOrder {
-  constructor(
-    public customerId: string,
-    public items: OrderItem[]
-  ) {}
+  readonly customerId: string;
+  readonly items: readonly OrderItem[];
+
+  constructor(customerId: string, items: OrderItem[]) {
+    if (!customerId) throw new Error("Customer ID is required");
+    if (!items || items.length === 0) throw new Error("At least one item is required");
+
+    this.customerId = customerId;
+    this.items = Object.freeze([...items]);
+  }
 }
 
 class CancelOrder {
-  constructor(
-    public orderId: string,
-    public reason: string
-  ) {}
+  readonly orderId: string;
+  readonly reason: string;
+
+  constructor(orderId: string, reason: string) {
+    if (!orderId) throw new Error("Order ID is required");
+    if (!reason || reason.trim().length < 10) {
+      throw new Error("Cancellation reason must have at least 10 characters");
+    }
+
+    this.orderId = orderId;
+    this.reason = reason.trim();
+  }
 }
 
 class ShipOrder {
-  constructor(
-    public orderId: string,
-    public trackingNumber: string
-  ) {}
+  readonly orderId: string;
+  readonly trackingNumber: string;
+
+  constructor(orderId: string, trackingNumber: string) {
+    if (!orderId) throw new Error("Order ID is required");
+    if (!trackingNumber) throw new Error("Tracking number is required");
+
+    this.orderId = orderId;
+    this.trackingNumber = trackingNumber;
+  }
 }
 ```
 
-**Explicación**: Cada comando es un **objeto de datos** que encapsula todos los parámetros necesarios para ejecutar una operación. El nombre de la clase define la intención del negocio.
+**Explicación**: Cada comando es un **objeto de datos inmutable** que garantiza su validez desde el momento en que se construye.
 
 </details>
 
 ---
 
-### Parte 2: Implementar Handlers
+### Parte 2: Definir el Contrato Unificado e Implementar Handlers
+
+Define la interfaz genérica asíncrona:
+
+```typescript
+interface ICommandService<TCommand extends object> {
+  execute(command: TCommand): Promise<void>;
+}
+```
 
 Implementa un **handler** para cada comando. Cada handler debe:
 - Implementar `ICommandService<TCommand>`
-- Contener **solo** la lógica de negocio (sin logging, sin emails)
-- Recibir sus dependencias por constructor
+- Contener **solo** la lógica de negocio (sin seguridad, sin logging, sin transacciones)
+- Recibir sus dependencias por constructor (abstracciones)
 
 <details>
 <summary>💡 Ver solución</summary>
 
 ```typescript
-// Una clase por comando
 class CreateOrderHandler implements ICommandService<CreateOrder> {
-  constructor(
-    private orderRepo: IOrderRepository
-  ) {}
-  
-  execute(command: CreateOrder): void {
-    const order = new Order(command.customerId, command.items);
-    this.orderRepo.save(order);
+  constructor(private orderRepo: IOrderRepository) {}
+
+  async execute(command: CreateOrder): Promise<void> {
+    const order = new Order(command.customerId, [...command.items]);
+    await this.orderRepo.save(order);
   }
 }
 
 class CancelOrderHandler implements ICommandService<CancelOrder> {
-  constructor(
-    private orderRepo: IOrderRepository
-  ) {}
-  
-  execute(command: CancelOrder): void {
-    const order = this.orderRepo.getById(command.orderId);
-    
+  constructor(private orderRepo: IOrderRepository) {}
+
+  async execute(command: CancelOrder): Promise<void> {
+    const order = await this.orderRepo.getById(command.orderId);
+
     if (order.status === "SHIPPED") {
       throw new Error("Cannot cancel shipped order");
     }
-    
+
     order.status = "CANCELLED";
     order.cancellationReason = command.reason;
-    this.orderRepo.save(order);
+    await this.orderRepo.save(order);
   }
 }
 
 class ShipOrderHandler implements ICommandService<ShipOrder> {
-  constructor(
-    private orderRepo: IOrderRepository
-  ) {}
-  
-  execute(command: ShipOrder): void {
-    const order = this.orderRepo.getById(command.orderId);
-    
+  constructor(private orderRepo: IOrderRepository) {}
+
+  async execute(command: ShipOrder): Promise<void> {
+    const order = await this.orderRepo.getById(command.orderId);
+
     if (order.status !== "CONFIRMED") {
       throw new Error("Only confirmed orders can be shipped");
     }
-    
+
     order.status = "SHIPPED";
     order.trackingNumber = command.trackingNumber;
-    this.orderRepo.save(order);
+    await this.orderRepo.save(order);
   }
 }
 ```
 
-**Explicación**: Cada handler tiene **una única responsabilidad** (SRP). La lógica de negocio está aislada, sin mezclarse con logging, emails, o transacciones.
+**Explicación**: Cada handler tiene **una única responsabilidad** (SRP). La lógica de negocio queda aislada y es fácil de probar sin levantar infraestructura transversal.
 
 </details>
 
 ---
 
-### Parte 3: Crear Decorators
+### Parte 3: Crear Decorators Genéricos
 
-Implementa dos decorators:
-1. `LoggingCommandDecorator` - registra inicio, fin y errores de cada comando
-2. `EmailNotificationDecorator` - envía emails después de ejecutar ciertos comandos
+Implementa dos decorators genéricos que cumplan `ICommandService<TCommand>`:
+1. `LoggingCommandDecorator<TCommand extends object>` — registra inicio, duración al completar y errores usando `try / catch` alrededor de `await this.decoratee.execute(command)`
+2. `SecurityCommandDecorator<TCommand extends object>` — verifica que el usuario actual tenga permisos para ejecutar `command.constructor.name` antes de delegar
 
-> **Recuerda**: El decorator debe implementar la misma interfaz que decora.
+> **Recuerda**: El decorator debe implementar exactamente la misma interfaz que envuelve (**LSP**).
 
 <details>
 <summary>💡 Ver solución</summary>
 
 ```typescript
-// Decorator de logging
-class LoggingCommandDecorator<TCommand> 
+class LoggingCommandDecorator<TCommand extends object>
   implements ICommandService<TCommand> {
-  
+
   constructor(
     private decoratee: ICommandService<TCommand>,
     private logger: ILogger
   ) {}
-  
-  execute(command: TCommand): void {
+
+  async execute(command: TCommand): Promise<void> {
     const commandName = command.constructor.name;
     const startTime = Date.now();
-    
+
     this.logger.info(`Executing ${commandName}`, command);
-    
+
     try {
-      this.decoratee.execute(command);
+      await this.decoratee.execute(command);
       const duration = Date.now() - startTime;
       this.logger.info(`${commandName} completed in ${duration}ms`);
     } catch (error) {
@@ -187,60 +205,45 @@ class LoggingCommandDecorator<TCommand>
   }
 }
 
-// Decorator de notificación por email
-class EmailNotificationDecorator<TCommand> 
+class SecurityCommandDecorator<TCommand extends object>
   implements ICommandService<TCommand> {
-  
+
   constructor(
     private decoratee: ICommandService<TCommand>,
-    private emailService: IEmailService,
-    private orderRepo: IOrderRepository
+    private authService: IAuthorizationService,
+    private userContext: IUserContext
   ) {}
-  
-  execute(command: TCommand): void {
-    // Ejecuta el comando principal
-    this.decoratee.execute(command);
-    
-    // Después del éxito, envía email según el tipo de comando
-    if (command instanceof CreateOrder) {
-      this.emailService.send(
-        command.customerId,
-        "Order Confirmation",
-        `Your order has been created successfully`
-      );
-    } else if (command instanceof CancelOrder) {
-      const order = this.orderRepo.getById(command.orderId);
-      this.emailService.send(
-        order.customerId,
-        "Order Cancelled",
-        `Your order has been cancelled. Reason: ${command.reason}`
-      );
-    } else if (command instanceof ShipOrder) {
-      const order = this.orderRepo.getById(command.orderId);
-      this.emailService.send(
-        order.customerId,
-        "Order Shipped",
-        `Your order has been shipped. Tracking: ${command.trackingNumber}`
-      );
+
+  async execute(command: TCommand): Promise<void> {
+    const user = this.userContext.getCurrentUser();
+    const commandName = command.constructor.name;
+
+    if (!this.authService.canExecute(user, commandName)) {
+      throw new Error(`Unauthorized: user ${user.id} cannot execute ${commandName}`);
     }
+
+    await this.decoratee.execute(command);
   }
 }
 ```
 
-**Explicación**: Los decorators **envuelven** el comportamiento principal. Cada uno tiene su propia responsabilidad (SRP) y puede ser agregado/removido sin modificar el código existente (OCP).
+**Explicación**: Ambos decorators son completamente independientes del comando concreto. Si mañana agregas `RefundOrder`, ambos funcionarán automáticamente sin modificar una sola línea (**OCP**).
 
 </details>
+
+> [!NOTE] ¿Dónde iría el envío de correos?
+> Un error frecuente es crear un `EmailNotificationDecorator<TCommand>` con `if (command instanceof CreateOrder) ... else if (command instanceof CancelOrder) ...`. Eso **viola OCP**, porque cada nuevo comando obligaría a editar el decorator. Cuando una notificación depende del tipo específico de comando, corresponde modelarla como un **decorator específico** (por ejemplo, `NotifyOnCreateOrderDecorator implements ICommandService<CreateOrder>`) o mediante **eventos de dominio**, no en un decorator genérico.
 
 ---
 
 ### Parte 4: Componer en el Composition Root
 
 Crea una función `composeOrderController()` que:
-1. Instancie el handler base
-2. Lo envuelva con los decorators en el orden correcto
-3. Inyecte el resultado en el controller
+1. Instancie los handlers base y las dependencias de infraestructura
+2. Envuelva cada handler con los decorators en el orden correcto
+3. Inyecte los servicios decorados en `OrderController`
 
-> **Orden sugerido** (de afuera hacia adentro): Security → Logging → Transaction → Handler
+> **Orden requerido** (de afuera hacia adentro): `Security → Logging → Transaction → Handler`
 
 <details>
 <summary>💡 Ver solución</summary>
@@ -252,34 +255,34 @@ class OrderController {
     private cancelOrderService: ICommandService<CancelOrder>,
     private shipOrderService: ICommandService<ShipOrder>
   ) {}
-  
+
   async createOrder(req: Request, res: Response): Promise<void> {
     const command = new CreateOrder(
       req.body.customerId,
       req.body.items
     );
-    
-    this.createOrderService.execute(command);
+
+    await this.createOrderService.execute(command);
     res.json({ success: true });
   }
-  
+
   async cancelOrder(req: Request, res: Response): Promise<void> {
     const command = new CancelOrder(
       req.params.orderId,
       req.body.reason
     );
-    
-    this.cancelOrderService.execute(command);
+
+    await this.cancelOrderService.execute(command);
     res.json({ success: true });
   }
-  
+
   async shipOrder(req: Request, res: Response): Promise<void> {
     const command = new ShipOrder(
       req.params.orderId,
       req.body.trackingNumber
     );
-    
-    this.shipOrderService.execute(command);
+
+    await this.shipOrderService.execute(command);
     res.json({ success: true });
   }
 }
@@ -288,31 +291,32 @@ class OrderController {
 function composeOrderController(): OrderController {
   const orderRepo = new SqlOrderRepository(connectionString);
   const logger = new ConsoleLogger();
-  const emailService = new SmtpEmailService();
+  const authService = new RoleAuthorizationService();
+  const userContext = new RequestUserContext();
   const transactionManager = new DbTransactionManager();
-  
-  // Función helper para decorar cualquier handler
-  function decorate<T>(handler: ICommandService<T>): ICommandService<T> {
-    // Orden: Logging → Email → Transaction → Handler
+
+  // Helper genérico para decorar cualquier handler en el orden definido
+  function decorate<T extends object>(handler: ICommandService<T>): ICommandService<T> {
+    // Orden de afuera hacia adentro: Security → Logging → Transaction → Handler
     const withTransaction = new TransactionCommandDecorator(
       handler,
       transactionManager
     );
-    
-    const withEmail = new EmailNotificationDecorator(
-      withTransaction,
-      emailService,
-      orderRepo
-    );
-    
+
     const withLogging = new LoggingCommandDecorator(
-      withEmail,
+      withTransaction,
       logger
     );
-    
-    return withLogging;
+
+    const withSecurity = new SecurityCommandDecorator(
+      withLogging,
+      authService,
+      userContext
+    );
+
+    return withSecurity;
   }
-  
+
   return new OrderController(
     decorate(new CreateOrderHandler(orderRepo)),
     decorate(new CancelOrderHandler(orderRepo)),
@@ -321,102 +325,6 @@ function composeOrderController(): OrderController {
 }
 ```
 
-**Explicación**: El controller no sabe sobre transacciones, logging, o emails. Solo conoce la interfaz `ICommandService<T>`. Toda la composición de aspectos sucede en el **Composition Root**, manteniendo el código de negocio limpio.
+**Explicación**: `OrderController` no sabe nada sobre seguridad, logging o transacciones; solo conoce `ICommandService<T>` y espera el resultado con `await`. Si la validación de seguridad falla, la petición se rechaza antes de registrar logs de ejecución o abrir una transacción en base de datos.
 
 </details>
-
----
-
-## 8. Ventajas del Enfoque AOP por Diseño
-
-### Sin Herramientas Especiales
-- No dependes de bibliotecas de AOP
-- No necesitas proxies dinámicos
-- El código compila y es verificable en tiempo de compilación
-
-### Mantenibilidad
-- **Agregar nueva funcionalidad**: Solo creas un comando y su handler
-- **Agregar nuevo aspecto**: Solo creas un nuevo Decorator
-- **Cambiar un aspecto**: Solo modificas un Decorator
-
-### Testabilidad
-```typescript
-describe('CancelOrderHandler', () => {
-  it('should cancel confirmed order', () => {
-    // Test sin aspectos
-    const mockRepo = new MockOrderRepository();
-    const handler = new CancelOrderHandler(mockRepo);
-    
-    const command = new CancelOrder('order-123', 'Customer request');
-    handler.execute(command);
-    
-    expect(mockRepo.lastSavedOrder.status).toBe('CANCELLED');
-  });
-});
-
-describe('LoggingDecorator', () => {
-  it('should log command execution', () => {
-    // Test del aspecto aislado
-    const mockLogger = new MockLogger();
-    const mockHandler = new MockCommandService();
-    const decorator = new LoggingCommandDecorator(mockHandler, mockLogger);
-    
-    decorator.execute(new CancelOrder('order-123', 'test'));
-    
-    expect(mockLogger.logs).toContain('Executing CancelOrder');
-  });
-});
-```
-
----
-
-## 9. Conclusión
-
-> **AOP no requiere herramientas especiales. Se logra con buen diseño orientado a objetos.**
-
-### Principios Clave
-
-1. **Aplicar SOLID rigurosamente**
-   - SRP: Una responsabilidad por clase
-   - OCP: Extender sin modificar
-   - LSP: Decorators intercambiables
-   - ISP: Interfaces pequeñas y específicas
-   - DIP: Depender de abstracciones
-
-2. **Separar comandos de queries** (CQS)
-   - Commands modifican estado, no retornan valor
-   - Queries solo leen, no modifican estado
-
-3. **Usar Parameter Objects**
-   - Encapsulan intención de negocio
-   - Permiten interfaces unificadas (`ICommandService<T>`)
-
-4. **Aplicar Decorator pattern**
-   - Un decorator por aspecto
-   - Composición en el Composition Root
-
-### El Flujo Completo
-
-```
-1. Identificar violaciones SOLID en el código
-              ↓
-2. Separar operaciones (CQS: Commands vs Queries)
-              ↓
-3. Extraer Parameter Objects
-              ↓
-4. Unificar con interfaz genérica (ICommandService<T>)
-              ↓
-5. Crear Decorators para Cross-Cutting Concerns
-              ↓
-6. Componer en el Composition Root
-```
-
----
-
-## Preguntas de Reflexión
-
-1. ¿Por qué es importante que los Decorators cumplan con LSP?
-2. Si tienes 10 aspectos y 20 comandos, ¿cuántos Decorators necesitas con este enfoque vs. el enfoque tradicional?
-3. ¿Qué aspectos serían candidatos para aplicar **solo a queries** y cuáles **solo a commands**?
-4. ¿Cómo afecta el orden de composición de Decorators al comportamiento final?
-5. ¿En qué casos sería justificable usar herramientas de AOP en lugar de diseño SOLID?
